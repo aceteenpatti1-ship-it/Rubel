@@ -30,16 +30,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -105,7 +109,7 @@ fun aiIconForKey(iconKey: String): ImageVector {
         "shield", "privacy" -> Icons.Rounded.Shield
         "auto", "automation" -> Icons.Rounded.Bolt
         "cookie", "cookies" -> Icons.Rounded.Cookie
-        "open_url", "url", "link" -> Icons.Rounded.OpenInNew
+        "open_url", "url", "link" -> Icons.AutoMirrored.Rounded.OpenInNew
         "script", "js", "code" -> Icons.Rounded.Code
         "device", "phone", "ua" -> Icons.Rounded.PhoneAndroid
         "tab", "browser" -> Icons.Rounded.Tab
@@ -149,6 +153,9 @@ fun AiStudioSheet(
     onToggleAutomationRule: (String) -> Unit,
     onRunAutomationRule: (AiAutomationRule) -> Unit,
     onDeleteAutomationRule: (String) -> Unit,
+    onSaveCustomInstructions: (String) -> Unit,
+    onCopyMemoryValue: (String, String) -> Unit,
+    onDeleteMemoryEntry: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -413,6 +420,9 @@ fun AiStudioSheet(
                             },
                             onStopAgent = onStopBrowserAgent,
                             onWatchLive = onDismiss,
+                            onSaveCustomInstructions = onSaveCustomInstructions,
+                            onCopyMemoryValue = onCopyMemoryValue,
+                            onDeleteMemoryEntry = onDeleteMemoryEntry,
                             listState = agentListState,
                             modifier = Modifier
                                 .weight(1f)
@@ -736,9 +746,17 @@ private fun BrowserAgentConsole(
     onStartAgent: (String) -> Unit,
     onStopAgent: () -> Unit,
     onWatchLive: () -> Unit,
+    onSaveCustomInstructions: (String) -> Unit,
+    onCopyMemoryValue: (String, String) -> Unit,
+    onDeleteMemoryEntry: (String) -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
     modifier: Modifier = Modifier
 ) {
+    var rulesExpanded by remember { mutableStateOf(false) }
+    var draftRules by remember(agentState.customInstructions) {
+        mutableStateOf(agentState.customInstructions)
+    }
+
     val suggestions = listOf(
         "TempMail Niye Asho" to "mail.tm website-e giye ekta notun tempmail create kore copy kore ano",
         "Google Search" to "google.com-e giye 'PopUp privacy browser benchmark' search kore top result summarize koro",
@@ -747,6 +765,155 @@ private fun BrowserAgentConsole(
     )
 
     Column(modifier = modifier) {
+        // Collapsible Partner Rules & Persistent Memory bar
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { rulesExpanded = !rulesExpanded }
+                        .padding(horizontal = 4.dp)
+                        .testTag("agent_partner_rules_toggle"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = BlastEmeraldBright,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Partner Rules & Memory (${agentState.workingMemory.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (agentState.customInstructions.isNotBlank()) {
+                        Text(
+                            text = "Active",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BlastEmeraldBright,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    Icon(
+                        imageVector = if (rulesExpanded) {
+                            Icons.Rounded.KeyboardArrowUp
+                        } else {
+                            Icons.Rounded.KeyboardArrowDown
+                        },
+                        contentDescription = if (rulesExpanded) "Collapse Partner Rules" else "Expand Partner Rules"
+                    )
+                }
+
+                if (rulesExpanded) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = draftRules,
+                            onValueChange = { draftRules = it },
+                            placeholder = {
+                                Text(
+                                    text = "Partner rules (e.g. Always reply in Banglish, prefer mail.tm)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            maxLines = 2,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("agent_rules_input")
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = { onSaveCustomInstructions(draftRules) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("agent_save_rules_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Save,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Save")
+                        }
+                    }
+
+                    if (agentState.workingMemory.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            agentState.workingMemory.entries.forEach { (memKey, memValue) ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = BlastEmerald.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, BlastEmeraldBright.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onCopyMemoryValue(memKey, memValue) }
+                                        .testTag("agent_memory_chip_$memKey")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = "Copy $memKey",
+                                            tint = BlastEmeraldBright,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "$memKey: $memValue",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 200.dp)
+                                        )
+                                        IconButton(
+                                            onClick = { onDeleteMemoryEntry(memKey) },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("agent_memory_delete_$memKey")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Delete $memKey",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (agentState.isRunning || agentState.currentStatus.isNotBlank()) {
             Surface(
                 shape = RoundedCornerShape(14.dp),

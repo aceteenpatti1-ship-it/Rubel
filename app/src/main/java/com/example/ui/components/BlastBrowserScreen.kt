@@ -746,6 +746,9 @@ fun BlastBrowserScreen(
             onToggleAutomationRule = { aiStudioViewModel.toggleAutomationRule(it) },
             onRunAutomationRule = { aiStudioViewModel.runAutomationRuleNow(it) },
             onDeleteAutomationRule = { aiStudioViewModel.deleteAutomationRule(it) },
+            onSaveCustomInstructions = { aiStudioViewModel.saveCustomInstructions(it) },
+            onCopyMemoryValue = { key, value -> aiStudioViewModel.copyMemoryValue(key, value) },
+            onDeleteMemoryEntry = { aiStudioViewModel.deleteMemoryEntry(it) },
             onDismiss = { showAiStudioSheet = false }
         )
     }

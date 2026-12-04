@@ -53,6 +53,8 @@ class ExampleRobolectricTest {
     val observe = BrowserAgentDomBridge.buildObserveDomScript()
     assertTrue(observe.contains("data-popup-agent-id"))
     assertTrue(observe.contains("detectedEmails"))
+    assertTrue(observe.contains("collectTextWithShadow"))
+    assertTrue(observe.contains("visible"))
     assertTrue(observe.contains("iframe"))
     assertTrue(observe.contains("shadowRoot"))
     assertTrue(observe.contains("viewportWidth"))
@@ -66,14 +68,60 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `browser agent state defaults to unlimited steps and supports coordinate tap and chat handoff`() {
+  fun `browser agent state defaults to unlimited steps and supports multi-action chaining and http tool`() {
     val state = com.example.ai.BrowserAgentRunState()
     assertEquals(0, state.maxSteps)
     assertEquals("", state.activePlan)
+    assertEquals("", state.customInstructions)
     assertTrue(com.example.ai.BrowserAgentActionType.entries.any { it.name == "SWITCH_TAB" })
     assertTrue(com.example.ai.BrowserAgentActionType.entries.any { it.name == "SAVE_MEMORY" })
     assertTrue(com.example.ai.BrowserAgentActionType.entries.any { it.name == "CLICK_COORDINATE" })
+    assertTrue(com.example.ai.BrowserAgentActionType.entries.any { it.name == "HTTP_REQUEST" })
+    assertTrue(com.example.ai.BrowserAgentActionType.entries.any { it.name == "RUN_APP_STEP" })
     assertTrue(com.example.ai.AiActionType.entries.any { it.name == "LAUNCH_BROWSER_AGENT" })
+    assertTrue(com.example.ai.AiActionType.entries.any { it.name == "SET_USER_MEMORY" })
+
+    val action1 = com.example.ai.BrowserAgentAction(
+      actionType = com.example.ai.BrowserAgentActionType.TYPE_TEXT,
+      intArg = 2,
+      arg1 = "alice@mail.tm"
+    )
+    val action2 = com.example.ai.BrowserAgentAction(
+      actionType = com.example.ai.BrowserAgentActionType.SAVE_MEMORY,
+      arg1 = "email",
+      arg2 = "alice@mail.tm"
+    )
+    val decision = com.example.ai.BrowserAgentDecision(
+      thought = "Fill form and remember email",
+      plan = "1. Fill email\n2. Save memory",
+      actions = listOf(action1, action2)
+    )
+    assertEquals(2, decision.actions.size)
+    assertEquals(com.example.ai.BrowserAgentActionType.TYPE_TEXT, decision.primaryAction.actionType)
+
+    val httpError = kotlinx.coroutines.runBlocking {
+      com.example.ai.AgentHttpTool.execute("ftp://bad")
+    }
+    assertEquals(false, httpError.ok)
+    assertTrue(httpError.error.isNotBlank())
+  }
+
+  @Test
+  fun `workspace store persists partner custom instructions and agent working memory`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val store = AiWorkspaceStore(context)
+
+    store.saveCustomInstructions("Always reply in Banglish and prefer mail.tm")
+    assertEquals("Always reply in Banglish and prefer mail.tm", store.loadCustomInstructions())
+
+    val savedMem = linkedMapOf(
+      "tempmail" to "test_user@mail.tm",
+      "preferred_profile" to "iPhone 16 Pro"
+    )
+    store.saveAgentMemory(savedMem)
+    val loadedMem = store.loadAgentMemory()
+    assertEquals("test_user@mail.tm", loadedMem["tempmail"])
+    assertEquals("iPhone 16 Pro", loadedMem["preferred_profile"])
   }
 
   @Test

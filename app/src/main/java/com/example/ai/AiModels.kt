@@ -85,6 +85,7 @@ enum class AiActionType {
     RUN_AUTOMATION,
     DELETE_AUTOMATION,
     EXECUTE_STEPS,
+    SET_USER_MEMORY,
     LAUNCH_BROWSER_AGENT
 }
 
@@ -128,6 +129,8 @@ enum class BrowserAgentActionType {
     CLEAR_DATA,
     SAVE_MEMORY,
     RUN_JS,
+    HTTP_REQUEST,
+    RUN_APP_STEP,
     WAIT,
     SAVE_BUTTON,
     SAVE_AUTOMATION,
@@ -135,9 +138,7 @@ enum class BrowserAgentActionType {
     DONE
 }
 
-data class BrowserAgentDecision(
-    val thought: String,
-    val plan: String = "",
+data class BrowserAgentAction(
     val actionType: BrowserAgentActionType,
     val arg1: String = "",
     val arg2: String = "",
@@ -146,6 +147,15 @@ data class BrowserAgentDecision(
     val yPercent: Int = 50,
     val boolArg: Boolean = true
 )
+
+data class BrowserAgentDecision(
+    val thought: String,
+    val plan: String = "",
+    val actions: List<BrowserAgentAction> = emptyList()
+) {
+    val primaryAction: BrowserAgentAction
+        get() = actions.firstOrNull() ?: BrowserAgentAction(BrowserAgentActionType.WAIT, intArg = 1200)
+}
 
 data class BrowserAgentStepLog(
     val stepNumber: Int,
@@ -160,6 +170,7 @@ data class BrowserAgentRunState(
     val isRunning: Boolean = false,
     val goal: String = "",
     val activePlan: String = "",
+    val customInstructions: String = "",
     val currentStatus: String = "",
     val currentStep: Int = 0,
     val maxSteps: Int = 0, // 0 = Unlimited steps

@@ -169,6 +169,41 @@ class AiWorkspaceStore(context: Context) {
         prefs.edit().putString(KEY_CHAT_HISTORY, arr.toString()).apply()
     }
 
+    fun loadAgentMemory(): Map<String, String> {
+        val raw = prefs.getString(KEY_AGENT_MEMORY, "{}").orEmpty()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val result = linkedMapOf<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optString(k)
+                if (k.isNotBlank() && v.isNotBlank()) {
+                    result[k] = v
+                }
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveAgentMemory(memory: Map<String, String>) {
+        val obj = JSONObject()
+        memory.entries.take(50).forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) {
+                obj.put(k, v)
+            }
+        }
+        prefs.edit().putString(KEY_AGENT_MEMORY, obj.toString()).apply()
+    }
+
+    fun loadCustomInstructions(): String {
+        return prefs.getString(KEY_CUSTOM_INSTRUCTIONS, "").orEmpty()
+    }
+
+    fun saveCustomInstructions(instructions: String) {
+        prefs.edit().putString(KEY_CUSTOM_INSTRUCTIONS, instructions.trim()).apply()
+    }
+
     private fun parseStepsArray(arr: JSONArray?): List<AiStep> {
         if (arr == null) return emptyList()
         return buildList {
@@ -213,5 +248,7 @@ class AiWorkspaceStore(context: Context) {
         private const val KEY_CUSTOM_BUTTONS = "custom_buttons_json"
         private const val KEY_AUTOMATION_RULES = "automation_rules_json"
         private const val KEY_CHAT_HISTORY = "chat_history_json"
+        private const val KEY_AGENT_MEMORY = "agent_persistent_memory_json"
+        private const val KEY_CUSTOM_INSTRUCTIONS = "partner_custom_instructions"
     }
 }

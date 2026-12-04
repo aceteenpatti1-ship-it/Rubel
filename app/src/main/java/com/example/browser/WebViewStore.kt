@@ -1073,7 +1073,7 @@ class WebViewStore(private val appContext: Context) {
     suspend fun captureWebViewBitmap(
         browserId: String,
         tabId: String,
-        maxWidth: Int = 640
+        maxWidth: Int = 768
     ): Bitmap? = withContext(Dispatchers.Main) {
         val wv = holders[key(browserId, tabId)]?.webView ?: return@withContext null
         val w = wv.width
@@ -1085,6 +1085,7 @@ class WebViewStore(private val appContext: Context) {
             val targetH = (h * scale).toInt().coerceAtLeast(1)
             val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
+            canvas.drawColor(android.graphics.Color.WHITE)
             canvas.scale(scale, scale)
             wv.draw(canvas)
             bitmap
@@ -1107,7 +1108,7 @@ class WebViewStore(private val appContext: Context) {
         val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
         wv.dispatchTouchEvent(down)
         down.recycle()
-        delay(65L)
+        delay(75L)
         val upTime = SystemClock.uptimeMillis()
         val up = MotionEvent.obtain(now, upTime, MotionEvent.ACTION_UP, x, y, 0)
         wv.dispatchTouchEvent(up)
