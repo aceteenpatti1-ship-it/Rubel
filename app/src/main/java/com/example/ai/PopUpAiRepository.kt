@@ -185,12 +185,15 @@ class PopUpAiRepository(private val appContext: Context) {
         - Never guess element indices — only click/type an index `i` that actually exists in the current DOM `elements`.
         - If a search box is typed with `boolArg = true` (pressEnter), wait or inspect the resulting page on the next step before finishing.
         - Avoid repeating the exact failed action twice; if stuck, try SCROLL, GO_BACK, NAVIGATE, or ASK_USER.
+        - If a site shows a cookie banner or consent popup, dismiss/accept it via CLICK_ELEMENT and continue toward the goal.
+        - For TempMail / disposable email requests: navigate to the requested tempmail site (or search/open one if only a name was given), WAIT for the generated address to appear, read it from DOM/pageText or RUN_JS, and report the email address (and later check the inbox if asked) via DONE.
     """.trimIndent()
 
     private fun requireFirebaseAi() {
         val app = ensureFirebaseAppInitialized(appContext)
         check(app != null) {
-            "FirebaseApp could not initialize in process ${appContext.packageName}. Please rebuild and ensure google-services resources are included."
+            val diag = firebaseInitDiagnostic().takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            "FirebaseApp could not initialize in process ${appContext.packageName}$diag."
         }
     }
 
@@ -257,6 +260,18 @@ class PopUpAiRepository(private val appContext: Context) {
         return false
     }
 
+    private fun enhanceAppCheckErrorIfNeeded(e: Exception): Exception {
+        val msg = e.message.orEmpty()
+        val isAppCheckOr403 = "app check" in msg.lowercase() || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)
+        if (isAppCheckOr403 && isDebugBuildMissingIntentToken()) {
+            return IllegalStateException(
+                "$msg\n\n[Info] This Debug APK was launched without AI Studio's App Check debug token. Run inside AI Studio Emulator or install a Release APK for physical device use.",
+                e
+            )
+        }
+        return e
+    }
+
     private suspend fun <T> runWithModelFallback(
         primary: () -> GenerativeModel,
         fallback: () -> GenerativeModel,
@@ -272,11 +287,17 @@ class PopUpAiRepository(private val appContext: Context) {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) {
-                throw e
+                throw enhanceAppCheckErrorIfNeeded(e)
             }
             Log.w(TAG, "Primary Gemini model hit transient error; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback()) }
+        try {
+            return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback()) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw enhanceAppCheckErrorIfNeeded(e)
+        }
     }
 
     suspend fun sendAssistantPrompt(

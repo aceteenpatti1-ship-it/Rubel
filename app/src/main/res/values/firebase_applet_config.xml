@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
     <string name="recaptcha_site_key" translatable="false">6Lch6z4uAAAAAOaa2VkzTB-mQhUEvIfcCF89R-WW</string>
+    <string name="popup_firebase_app_id" translatable="false">1:466153519858:android:6e88e7b098330197436e6b</string>
+    <string name="popup_firebase_api_key" translatable="false">AIzaSyCaPtJIZqift5AhuThA_9Z-VMyHSXRJslc</string>
+    <string name="popup_firebase_project_id" translatable="false">gen-lang-client-0989963352</string>
+    <string name="popup_firebase_sender_id" translatable="false">466153519858</string>
+    <string name="popup_firebase_storage_bucket" translatable="false">gen-lang-client-0989963352.firebasestorage.app</string>
 </resources>

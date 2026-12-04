@@ -32,6 +32,10 @@ class ExampleRobolectricTest {
     val app = ensureFirebaseAppInitialized(context)
     assertNotNull("ensureFirebaseAppInitialized should return a FirebaseApp", app)
     assertTrue("FirebaseApp.getApps should not be empty", FirebaseApp.getApps(context).isNotEmpty())
+
+    assertTrue(context.getString(R.string.popup_firebase_app_id).isNotBlank())
+    assertTrue(context.getString(R.string.popup_firebase_api_key).isNotBlank())
+    assertTrue(context.getString(R.string.recaptcha_site_key).isNotBlank())
   }
 
   @Test
