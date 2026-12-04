@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">PopUp</string>
+    <string name="brand_title">POPUP</string>
+    <string name="hold_tile_hint">Hold any tile to edit</string>
+    <string name="address_placeholder">Enter a domain or link</string>
+    <string name="new_browser">New browser</string>
+    <string name="new_tab">New tab</string>
+    <string name="close_tab">Close tab</string>
+    <string name="secure_connection">Secure connection</string>
+    <string name="not_secure">Not secure</string>
+    <string name="about_version">Version 1.0.0</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "PopUp",
+  "description": "Multi-profile privacy browser with isolated WebView profiles, extensive phone & OS User-Agent emulation, encrypted proxy routing, cookie tools, and TXT/XLSX export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
