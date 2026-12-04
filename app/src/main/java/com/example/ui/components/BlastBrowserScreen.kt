@@ -482,7 +482,11 @@ fun BlastBrowserScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (browserAgentState.isRunning) {
-                                        "Browser Agent • Step ${browserAgentState.currentStep}/${browserAgentState.maxSteps}"
+                                        if (browserAgentState.maxSteps > 0) {
+                                            "Browser Agent • Step ${browserAgentState.currentStep}/${browserAgentState.maxSteps}"
+                                        } else {
+                                            "Browser Agent • Step ${browserAgentState.currentStep}"
+                                        }
                                     } else {
                                         "Agent Needs Your Input"
                                     },

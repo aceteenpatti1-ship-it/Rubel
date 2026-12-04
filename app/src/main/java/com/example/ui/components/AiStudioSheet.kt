@@ -740,10 +740,10 @@ private fun BrowserAgentConsole(
     modifier: Modifier = Modifier
 ) {
     val suggestions = listOf(
-        "Google Search" to "Open google.com, search for 'PopUp privacy browser benchmark', and summarize the top result.",
-        "Wikipedia Lookup" to "Go to en.wikipedia.org, search 'Artificial intelligence', and summarize the first paragraph.",
-        "Shield + Check IP" to "Enable Privacy Shield and Free IP, open whoer.net, and report my visible IP and user-agent.",
-        "iPhone Profile Test" to "Switch phone profile to iPhone 16 Pro, open httpbin.org/headers, and tell me the User-Agent header."
+        "TempMail Niye Asho" to "mail.tm website-e giye ekta notun tempmail create kore copy kore ano",
+        "Google Search" to "google.com-e giye 'PopUp privacy browser benchmark' search kore top result summarize koro",
+        "Wikipedia Lookup" to "en.wikipedia.org-e giye 'Artificial intelligence' search kore prothom paragraph bujhiye dao",
+        "iPhone + Free IP Check" to "Free IP on kore iPhone 16 Pro profile-e switch koro ar whoer.net theke IP dekhao"
     )
 
     Column(modifier = modifier) {
@@ -777,7 +777,11 @@ private fun BrowserAgentConsole(
                         }
                         Text(
                             text = if (agentState.isRunning) {
-                                "Agent Running • Step ${agentState.currentStep}/${agentState.maxSteps}"
+                                if (agentState.maxSteps > 0) {
+                                    "Agent Running • Step ${agentState.currentStep}/${agentState.maxSteps}"
+                                } else {
+                                    "Agent Running • Step ${agentState.currentStep} (Unlimited)"
+                                }
                             } else {
                                 "Browser Agent Status"
                             },
@@ -894,7 +898,7 @@ private fun BrowserAgentConsole(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(agentState.steps, key = { "${it.stepNumber}_${it.actionSummary}" }) { step ->
+                items(agentState.steps, key = { "${it.stepNumber}_${it.actionSummary}_${it.thought.hashCode()}" }) { step ->
                     BrowserAgentStepCard(step = step)
                 }
             }

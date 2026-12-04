@@ -2369,6 +2369,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         } ?: "{\"ok\":false,\"error\":\"JS execution timed out\"}"
     }
 
+    fun copyAgentTextToClipboard(label: String, text: String) {
+        if (text.isBlank()) return
+        copyToClipboard(label, text)
+    }
+
     private fun copyToClipboard(label: String, text: String) {
         val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, text))

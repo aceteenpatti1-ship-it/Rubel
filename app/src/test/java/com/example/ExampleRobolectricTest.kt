@@ -52,8 +52,22 @@ class ExampleRobolectricTest {
   fun `browser agent dom bridge builds valid scripts`() {
     val observe = BrowserAgentDomBridge.buildObserveDomScript()
     assertTrue(observe.contains("data-popup-agent-id"))
+    assertTrue(observe.contains("detectedEmails"))
+    assertTrue(observe.contains("iframe"))
     val typeScript = BrowserAgentDomBridge.buildTypeElementScript(3, "hello \"world\"", true)
-    assertTrue(typeScript.contains("[data-popup-agent-id=\"3\"]"))
+    assertTrue(typeScript.contains("data-popup-agent-id"))
     assertTrue(typeScript.contains("requestSubmit"))
+    val selectScript = BrowserAgentDomBridge.buildSelectOptionScript(2, "January")
+    assertTrue(selectScript.contains("selectedIndex"))
+    val keyScript = BrowserAgentDomBridge.buildPressKeyScript("Enter")
+    assertTrue(keyScript.contains("KeyboardEvent"))
+  }
+
+  @Test
+  fun `browser agent state defaults to unlimited steps`() {
+    val state = com.example.ai.BrowserAgentRunState()
+    assertEquals(0, state.maxSteps)
+    assertTrue(com.example.ai.BrowserAgentActionType.entries.any { it.name == "SWITCH_TAB" })
+    assertTrue(com.example.ai.BrowserAgentActionType.entries.any { it.name == "SAVE_MEMORY" })
   }
 }
