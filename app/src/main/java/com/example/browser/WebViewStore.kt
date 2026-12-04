@@ -4,10 +4,13 @@ import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Environment
 import android.os.Message
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
@@ -33,6 +36,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -1064,6 +1068,51 @@ class WebViewStore(private val appContext: Context) {
                 if (cont.isActive) cont.resume(normalized)
             }
         }
+    }
+
+    suspend fun captureWebViewBitmap(
+        browserId: String,
+        tabId: String,
+        maxWidth: Int = 640
+    ): Bitmap? = withContext(Dispatchers.Main) {
+        val wv = holders[key(browserId, tabId)]?.webView ?: return@withContext null
+        val w = wv.width
+        val h = wv.height
+        if (w <= 0 || h <= 0) return@withContext null
+        runCatching {
+            val scale = if (w > maxWidth) maxWidth.toFloat() / w.toFloat() else 1f
+            val targetW = (w * scale).toInt().coerceAtLeast(1)
+            val targetH = (h * scale).toInt().coerceAtLeast(1)
+            val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.scale(scale, scale)
+            wv.draw(canvas)
+            bitmap
+        }.getOrNull()
+    }
+
+    suspend fun tapWebViewAtPercent(
+        browserId: String,
+        tabId: String,
+        xPercent: Int,
+        yPercent: Int
+    ): Boolean = withContext(Dispatchers.Main) {
+        val wv = holders[key(browserId, tabId)]?.webView ?: return@withContext false
+        val w = wv.width
+        val h = wv.height
+        if (w <= 0 || h <= 0) return@withContext false
+        val x = (xPercent.coerceIn(1, 99) / 100f) * w
+        val y = (yPercent.coerceIn(1, 99) / 100f) * h
+        val now = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+        wv.dispatchTouchEvent(down)
+        down.recycle()
+        delay(65L)
+        val upTime = SystemClock.uptimeMillis()
+        val up = MotionEvent.obtain(now, upTime, MotionEvent.ACTION_UP, x, y, 0)
+        wv.dispatchTouchEvent(up)
+        up.recycle()
+        true
     }
 
     private fun decodeWebViewJsResult(raw: String?): String {

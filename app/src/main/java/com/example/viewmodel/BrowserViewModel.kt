@@ -2369,6 +2369,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         } ?: "{\"ok\":false,\"error\":\"JS execution timed out\"}"
     }
 
+    suspend fun captureActiveTabAnnotatedScreenshot(domSnapshotJson: String): android.graphics.Bitmap? {
+        val browser = currentBrowser() ?: return null
+        val tab = browser.activeTab ?: return null
+        if (tab.url.isBlank()) return null
+        val rawBitmap = webViewStore.captureWebViewBitmap(browser.id, tab.id) ?: return null
+        val annotated = com.example.ai.BrowserVisionAnnotator.annotateBitmap(rawBitmap, domSnapshotJson)
+        if (annotated !== rawBitmap) {
+            rawBitmap.recycle()
+        }
+        return annotated
+    }
+
+    suspend fun tapActiveTabAtPercent(xPercent: Int, yPercent: Int): Boolean {
+        val browser = currentBrowser() ?: return false
+        val tab = browser.activeTab ?: return false
+        if (tab.url.isBlank()) return false
+        return webViewStore.tapWebViewAtPercent(browser.id, tab.id, xPercent, yPercent)
+    }
+
     fun copyAgentTextToClipboard(label: String, text: String) {
         if (text.isBlank()) return
         copyToClipboard(label, text)

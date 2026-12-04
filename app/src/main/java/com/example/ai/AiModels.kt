@@ -84,7 +84,8 @@ enum class AiActionType {
     TOGGLE_AUTOMATION,
     RUN_AUTOMATION,
     DELETE_AUTOMATION,
-    EXECUTE_STEPS
+    EXECUTE_STEPS,
+    LAUNCH_BROWSER_AGENT
 }
 
 data class AiAgentAction(
@@ -105,6 +106,7 @@ data class AiAgentResponse(
 enum class BrowserAgentActionType {
     NAVIGATE,
     CLICK_ELEMENT,
+    CLICK_COORDINATE,
     TYPE_TEXT,
     SELECT_OPTION,
     PRESS_KEY,
@@ -135,10 +137,13 @@ enum class BrowserAgentActionType {
 
 data class BrowserAgentDecision(
     val thought: String,
+    val plan: String = "",
     val actionType: BrowserAgentActionType,
     val arg1: String = "",
     val arg2: String = "",
     val intArg: Int = 0,
+    val xPercent: Int = 50,
+    val yPercent: Int = 50,
     val boolArg: Boolean = true
 )
 
@@ -154,6 +159,7 @@ data class BrowserAgentStepLog(
 data class BrowserAgentRunState(
     val isRunning: Boolean = false,
     val goal: String = "",
+    val activePlan: String = "",
     val currentStatus: String = "",
     val currentStep: Int = 0,
     val maxSteps: Int = 0, // 0 = Unlimited steps

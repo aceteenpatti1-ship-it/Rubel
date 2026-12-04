@@ -5,16 +5,29 @@ import org.json.JSONObject
 object BrowserAgentDomBridge {
 
     private const val FIND_ELEMENT_JS_HELPER = """
+        function __popupSearchRoot(root, sel) {
+          if (!root) return null;
+          var direct = root.querySelector(sel);
+          if (direct) return direct;
+          var all = root.querySelectorAll('*');
+          for (var i = 0; i < all.length; i++) {
+            if (all[i].shadowRoot) {
+              var inShadow = __popupSearchRoot(all[i].shadowRoot, sel);
+              if (inShadow) return inShadow;
+            }
+          }
+          return null;
+        }
         function __popupFindAgentElement(targetIdx) {
           var sel = '[data-popup-agent-id="' + targetIdx + '"]';
-          var found = document.querySelector(sel);
+          var found = __popupSearchRoot(document, sel);
           if (found) return { el: found, win: window, doc: document };
           var frames = document.querySelectorAll('iframe');
           for (var f = 0; f < frames.length; f++) {
             try {
               var fDoc = frames[f].contentDocument || (frames[f].contentWindow && frames[f].contentWindow.document);
               if (fDoc) {
-                found = fDoc.querySelector(sel);
+                found = __popupSearchRoot(fDoc, sel);
                 if (found) return { el: found, win: frames[f].contentWindow || window, doc: fDoc };
               }
             } catch (_) {}
@@ -26,22 +39,38 @@ object BrowserAgentDomBridge {
     fun buildObserveDomScript(): String = """
         (function() {
           try {
-            var docs = [{ doc: document, win: window, frameIdx: -1 }];
+            var docs = [{ doc: document, win: window, frameIdx: -1, offsetX: 0, offsetY: 0 }];
             var frames = document.querySelectorAll('iframe');
             for (var f = 0; f < frames.length && docs.length < 5; f++) {
               try {
+                var fRect = frames[f].getBoundingClientRect();
                 var fDoc = frames[f].contentDocument || (frames[f].contentWindow && frames[f].contentWindow.document);
                 if (fDoc && fDoc.body) {
-                  docs.push({ doc: fDoc, win: frames[f].contentWindow || window, frameIdx: f });
+                  docs.push({
+                    doc: fDoc,
+                    win: frames[f].contentWindow || window,
+                    frameIdx: f,
+                    offsetX: Math.round(fRect.left || 0),
+                    offsetY: Math.round(fRect.top || 0)
+                  });
                 }
               } catch (_) {}
             }
 
-            for (var d = 0; d < docs.length; d++) {
-              var old = docs[d].doc.querySelectorAll('[data-popup-agent-id]');
+            function clearMarkers(root) {
+              if (!root) return;
+              var old = root.querySelectorAll('[data-popup-agent-id]');
               for (var k = 0; k < old.length; k++) {
                 old[k].removeAttribute('data-popup-agent-id');
               }
+              var all = root.querySelectorAll('*');
+              for (var i = 0; i < all.length; i++) {
+                if (all[i].shadowRoot) clearMarkers(all[i].shadowRoot);
+              }
+            }
+
+            for (var d = 0; d < docs.length; d++) {
+              clearMarkers(docs[d].doc);
             }
 
             function resolveLabel(docObj, el) {
@@ -63,6 +92,22 @@ object BrowserAgentDomBridge {
               return '';
             }
 
+            var selector = 'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [role="combobox"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"], [contenteditable="true"], [onclick], summary';
+
+            function collectMatches(root, out) {
+              if (!root) return;
+              try {
+                var found = root.querySelectorAll(selector);
+                for (var i = 0; i < found.length; i++) {
+                  out.push(found[i]);
+                }
+                var all = root.querySelectorAll('*');
+                for (var j = 0; j < all.length; j++) {
+                  if (all[j].shadowRoot) collectMatches(all[j].shadowRoot, out);
+                }
+              } catch (_) {}
+            }
+
             var elements = [];
             var idx = 0;
             var emailSet = {};
@@ -82,14 +127,13 @@ object BrowserAgentDomBridge {
               }
             }
 
-            var selector = 'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [role="combobox"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"], [contenteditable="true"], [onclick], summary';
-
             function scanDocs(maxTopOffset, maxCount) {
               for (var d = 0; d < docs.length && elements.length < maxCount; d++) {
                 var entry = docs[d];
                 var curDoc = entry.doc;
                 var curWin = entry.win;
-                var candidates = curDoc.querySelectorAll(selector);
+                var candidates = [];
+                collectMatches(curDoc, candidates);
                 for (var i = 0; i < candidates.length && elements.length < maxCount; i++) {
                   var el = candidates[i];
                   if (el.hasAttribute('data-popup-agent-id')) continue;
@@ -97,7 +141,11 @@ object BrowserAgentDomBridge {
                   if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
                   var rect = el.getBoundingClientRect();
                   if (rect.width < 4 || rect.height < 4) continue;
-                  if (maxTopOffset > 0 && (rect.bottom < -160 || rect.top > curWin.innerHeight + maxTopOffset)) continue;
+                  var vpLeft = Math.round(rect.left + entry.offsetX);
+                  var vpTop = Math.round(rect.top + entry.offsetY);
+                  var vpRight = Math.round(rect.right + entry.offsetX);
+                  var vpBottom = Math.round(rect.bottom + entry.offsetY);
+                  if (maxTopOffset > 0 && (vpBottom < -160 || vpTop > (window.innerHeight || 800) + maxTopOffset)) continue;
 
                   el.setAttribute('data-popup-agent-id', String(idx));
                   var tag = (el.tagName || '').toLowerCase();
@@ -119,7 +167,8 @@ object BrowserAgentDomBridge {
 
                   var item = {
                     i: idx,
-                    tag: tag
+                    tag: tag,
+                    rect: [vpLeft, vpTop, vpRight, vpBottom]
                   };
                   if (role) item.role = role;
                   if (inputType) item.type = inputType;
@@ -149,7 +198,6 @@ object BrowserAgentDomBridge {
               }
             }
 
-            // First prioritize elements in or near current viewport, then scan deeper if page has few top controls
             scanDocs(500, 85);
             if (elements.length < 18) {
               scanDocs(0, 85);
@@ -169,12 +217,14 @@ object BrowserAgentDomBridge {
             var scrollY = Math.round(window.scrollY || 0);
             var scrollHeight = Math.round((document.documentElement && document.documentElement.scrollHeight) || 0);
             var vh = Math.round(window.innerHeight || 0);
+            var vw = Math.round(window.innerWidth || 0);
             var res = {
               url: window.location.href || '',
               title: document.title || '',
               readyState: document.readyState || '',
               scrollY: scrollY,
               scrollHeight: scrollHeight,
+              viewportWidth: vw,
               viewportHeight: vh,
               canScrollDown: (scrollY + vh + 20) < scrollHeight,
               detectedEmails: detectedEmails,

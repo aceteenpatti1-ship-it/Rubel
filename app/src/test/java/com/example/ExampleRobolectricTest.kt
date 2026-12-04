@@ -49,11 +49,13 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `browser agent dom bridge builds valid scripts`() {
+  fun `browser agent dom bridge builds valid scripts with shadow dom and rects`() {
     val observe = BrowserAgentDomBridge.buildObserveDomScript()
     assertTrue(observe.contains("data-popup-agent-id"))
     assertTrue(observe.contains("detectedEmails"))
     assertTrue(observe.contains("iframe"))
+    assertTrue(observe.contains("shadowRoot"))
+    assertTrue(observe.contains("viewportWidth"))
     val typeScript = BrowserAgentDomBridge.buildTypeElementScript(3, "hello \"world\"", true)
     assertTrue(typeScript.contains("data-popup-agent-id"))
     assertTrue(typeScript.contains("requestSubmit"))
@@ -64,10 +66,46 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `browser agent state defaults to unlimited steps`() {
+  fun `browser agent state defaults to unlimited steps and supports coordinate tap and chat handoff`() {
     val state = com.example.ai.BrowserAgentRunState()
     assertEquals(0, state.maxSteps)
+    assertEquals("", state.activePlan)
     assertTrue(com.example.ai.BrowserAgentActionType.entries.any { it.name == "SWITCH_TAB" })
     assertTrue(com.example.ai.BrowserAgentActionType.entries.any { it.name == "SAVE_MEMORY" })
+    assertTrue(com.example.ai.BrowserAgentActionType.entries.any { it.name == "CLICK_COORDINATE" })
+    assertTrue(com.example.ai.AiActionType.entries.any { it.name == "LAUNCH_BROWSER_AGENT" })
+  }
+
+  @Test
+  fun `browser vision annotator draws bounding overlays onto webview bitmap`() {
+    val source = android.graphics.Bitmap.createBitmap(200, 400, android.graphics.Bitmap.Config.ARGB_8888)
+    source.eraseColor(android.graphics.Color.WHITE)
+    val domJson = """
+      {
+        "viewportWidth": 400,
+        "viewportHeight": 800,
+        "elements": [
+          { "i": 0, "tag": "button", "rect": [40, 100, 360, 180], "text": "Continue" }
+        ]
+      }
+    """.trimIndent()
+
+    val annotated = com.example.ai.BrowserVisionAnnotator.annotateBitmap(source, domJson)
+    assertEquals(200, annotated.width)
+    assertEquals(400, annotated.height)
+    // Scaled box left is at x=20, top=50 -> overlay stroke/badge should alter pixels from pure white
+    var hasColoredPixel = false
+    for (y in 35..95) {
+      for (x in 15..185) {
+        if (annotated.getPixel(x, y) != android.graphics.Color.WHITE) {
+          hasColoredPixel = true
+          break
+        }
+      }
+      if (hasColoredPixel) break
+    }
+    assertTrue("Expected Set-of-Mark overlay to draw colored pixels onto annotated bitmap", hasColoredPixel)
+    if (annotated !== source) source.recycle()
+    annotated.recycle()
   }
 }

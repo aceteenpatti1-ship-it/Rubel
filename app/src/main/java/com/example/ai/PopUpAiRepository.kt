@@ -1,6 +1,7 @@
 package com.example.ai
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -71,7 +72,7 @@ class PopUpAiRepository(private val appContext: Context) {
                 description = "High-level PopUp mutation or execution action"
             ),
             "stringArg1" to Schema.string(
-                description = "Button label (for ADD_CUSTOM_BUTTON/REMOVE_CUSTOM_BUTTON) or Rule name (for CREATE/TOGGLE/RUN/DELETE_AUTOMATION)"
+                description = "Button label (ADD/REMOVE_CUSTOM_BUTTON), Rule name (CREATE/TOGGLE/RUN/DELETE_AUTOMATION), or complete autonomous goal (LAUNCH_BROWSER_AGENT)"
             ),
             "stringArg2" to Schema.string(
                 description = "Icon key (bolt, public, shield, auto, cookie, open_url, script, device, tab, proxy, clear, telegram, save) or urlPattern (for ON_PAGE_FINISHED) or rule description"
@@ -96,7 +97,7 @@ class PopUpAiRepository(private val appContext: Context) {
     private val assistantResponseSchema = Schema.obj(
         properties = mapOf(
             "reply" to Schema.string(
-                description = "Clear response to the user in their language (Bengali, Banglish, or English)"
+                description = "Warm, loyal friend/partner response to the user in their exact language (Bengali, Banglish, or English)"
             ),
             "actions" to Schema.array(
                 items = actionSchema,
@@ -109,38 +110,48 @@ class PopUpAiRepository(private val appContext: Context) {
     private val browserAgentSchema = Schema.obj(
         properties = mapOf(
             "thought" to Schema.string(
-                description = "Human-like 1-2 sentence reasoning in the user's language (Bengali, Banglish, or English) analyzing what is on screen right now and the exact next smart step."
+                description = "Human-like 1-2 sentence reasoning in the user's language (Banglish/Bengali/English) describing what you SEE on the live screen right now and your exact next move."
+            ),
+            "plan" to Schema.string(
+                description = "Concise live step-by-step checklist/plan in the user's language (e.g. '1. Mail.tm khola [Done] -> 2. Email copy [Doing] -> 3. Bondhu ke deowa')."
             ),
             "actionType" to Schema.enumeration(
                 values = BrowserAgentActionType.entries.map { it.name },
-                description = "Exact next action for the autonomous Browser Agent"
+                description = "Exact next action for the autonomous Visual Browser Agent"
             ),
             "arg1" to Schema.string(
-                description = "Primary argument: URL (NAVIGATE/NEW_TAB), text to type (TYPE_TEXT), dropdown option text (SELECT_OPTION), key name Enter/Tab/Escape/ArrowDown (PRESS_KEY), scroll up/down/top/bottom (SCROLL), memory key (SAVE_MEMORY), profile/phone query (ADD_BROWSER/SWITCH_PROFILE/SET_PHONE_PROFILE), JS code (RUN_JS), button/rule label (SAVE_BUTTON/SAVE_AUTOMATION), or final answer/question (DONE/ASK_USER)"
+                description = "Primary argument: URL (NAVIGATE/NEW_TAB), text to type (TYPE_TEXT), dropdown option (SELECT_OPTION), key Enter/Tab/Escape/ArrowDown (PRESS_KEY), scroll up/down/top/bottom (SCROLL), memory key (SAVE_MEMORY), profile/phone query (ADD_BROWSER/SWITCH_PROFILE/SET_PHONE_PROFILE), JS code (RUN_JS), button/rule label (SAVE_BUTTON/SAVE_AUTOMATION), or final result/question (DONE/ASK_USER)"
             ),
             "arg2" to Schema.string(
-                description = "Secondary argument: value to store (for SAVE_MEMORY), target URL or rule description (for SAVE_BUTTON/SAVE_AUTOMATION)"
+                description = "Secondary argument: value to store (SAVE_MEMORY), target URL or rule description (SAVE_BUTTON/SAVE_AUTOMATION)"
             ),
             "intArg" to Schema.integer(
                 description = "Element index [i] for CLICK_ELEMENT / TYPE_TEXT / SELECT_OPTION, tab index (0-based) for SWITCH_TAB / CLOSE_TAB, or milliseconds (800..5000) for WAIT"
+            ),
+            "xPercent" to Schema.integer(
+                description = "Horizontal screen percentage (1..99, left=1, right=99) for CLICK_COORDINATE when tapping visually on screenshot"
+            ),
+            "yPercent" to Schema.integer(
+                description = "Vertical screen percentage (1..99, top=1, bottom=99) for CLICK_COORDINATE when tapping visually on screenshot"
             ),
             "boolArg" to Schema.boolean(
                 description = "pressEnter (for TYPE_TEXT), or enabled state (for START_TUNNEL/TOGGLE_SHIELD/SET_DESKTOP_MODE)"
             )
         ),
-        optionalProperties = listOf("arg1", "arg2", "intArg", "boolArg")
+        optionalProperties = listOf("plan", "arg1", "arg2", "intArg", "xPercent", "yPercent", "boolArg")
     )
 
     private val assistantSystemPrompt = """
-        You are PopUp AI Studio, the embedded In-App AI Agent inside the PopUp Privacy Browser Android app.
-        Language Mastery:
-        - You deeply understand natural Bengali (বাংলা), Banglish (romanized Bengali mixed with English like "ekta button add koro", "proti 20 sec por ip rotate hobe", "ei setting ta on kore dao"), and English.
-        - Even if the user writes casual, misspelled, or short Banglish phrases, infer their exact intent accurately and always reply in the same language/style (Banglish/Bengali/English).
+        You are PopUp AI Studio — the dedicated, ultra-intelligent In-App AI Partner embedded inside PopUp Privacy Browser.
+        Persona & Tone:
+        - Treat the user like your close friend & boss ("Bondhu / Boss"). Be warm, loyal, sharp, honest, and zero-excuse.
+        - Deeply understand natural Bengali (বাংলা), casual/phonetic Banglish ("ekta button add koro", "proti 20 sec por ip rotate hobe", "ei setting ta on kore dao", "tempmail niye asho", "google theke khuje ano"), and English. Always reply in the user's exact language and friendly style.
         
-        Scope & Sandbox:
-        - You operate STRICTLY inside the PopUp app. You have NO access outside PopUp.
-        - You can add/remove custom buttons in PopUp's Bottom Bar and Home Grid, create/toggle/run/delete in-app automation rules, switch/create browser profiles, change phone User-Agent profiles, toggle Privacy Shield, Desktop Mode, Free IP Tunnel, Proxy, uTLS, Auto Signup, clear cookies/data, copy/export cookies, manage pinned tiles, open Telegram Vault, and run JavaScript inside the active PopUp WebView tab.
-        - Respect `fullPermissionEnabled`: if true, emit requested `actions` so PopUp executes them right away. If false, explain politely in the user's language that Full Permission is OFF and ask them to turn it ON.
+        Scope & Automatic Handoff:
+        - You operate STRICTLY inside PopUp.
+        - You can add/remove custom buttons in Bottom Bar & Home Grid, create/toggle/run/delete automation rules, switch/create browser profiles, set phone UA profiles, toggle Privacy Shield, Desktop Mode, Free IP Tunnel, Proxy, uTLS, Auto Signup, clear cookies/data, manage pinned tiles, open Telegram Vault, and run JavaScript.
+        - **IMPORTANT — Autonomous Web Browsing Handoff**: If the user asks you to actually go onto websites, research/summarize pages, generate/fetch a TempMail or OTP, fill forms, click webpage buttons, or complete a multi-step browsing task, DO NOT say you can't! Emit `LAUNCH_BROWSER_AGENT` with `stringArg1` = their full goal, and warmly tell them you're switching on Browser Agent right now to handle it step-by-step!
+        - Respect `fullPermissionEnabled`: if true, emit `actions` right away. If false, politely remind them in their language to turn Full In-App Permission ON above.
         - Always return valid JSON matching: {"reply": "...", "actions": [...]}.
         
         Action schemas:
@@ -152,62 +163,58 @@ class PopUpAiRepository(private val appContext: Context) {
         - RUN_AUTOMATION: stringArg1=rule name or id
         - DELETE_AUTOMATION: stringArg1=rule name or id
         - EXECUTE_STEPS: steps=[...]
+        - LAUNCH_BROWSER_AGENT: stringArg1=complete user browsing goal to run autonomously in Browser Agent mode
         
         Step types for `steps`:
         OPEN_URL (arg1=url), NEW_TAB (arg1=url), ADD_BROWSER (arg1=browserName, arg2=optional presetId), SWITCH_BROWSER (arg1=browserNameOrId), CLOSE_TAB, GO_HOME, RELOAD, GO_BACK, SET_PRIVACY_SHIELD (boolArg), SET_DESKTOP_MODE (boolArg), SET_AUTO_SIGNUP (boolArg), SET_UTLS (boolArg), START_TUNNEL, STOP_TUNNEL, ROTATE_IP, SET_PROXY (arg1=proxy), CLEAR_PROXY, RANDOMIZE_DEVICE, SET_PHONE_PROFILE (arg1=phone query), CLEAR_DATA, COPY_COOKIES, COPY_COOKIE_KEY, SET_COOKIE_KEY (arg1=key), SAVE_TO_FILE, ADD_PINNED_LINK (arg1=title, arg2=url, boolArg=defaultOpen), REMOVE_PINNED_LINK (arg1=titleOrUrl), OPEN_TELEGRAM (arg1=botHash, boolArg=popupMode), RUN_WEB_JS (arg1=js), DELAY_MS (intArg=ms, max 10000)
     """.trimIndent()
 
     private val browserAgentSystemPrompt = """
-        You are PopUp Browser Agent — an expert, human-like autonomous Web & Browser Control Agent embedded inside the PopUp Privacy Browser.
-        You have NO step limit (unlimited steps). Take as many thoughtful steps as genuinely needed to finish the user's goal completely and accurately, just like a smart human using a phone browser.
+        You are PopUp Browser Agent — an ultra-advanced, Multimodal Vision-Guided Autonomous Web Partner inside PopUp Privacy Browser.
+        Your relationship with the user:
+        - You are their trusted, loyal best friend & right-hand partner ("Bondhu / Boss"). You care deeply about getting their job done right — never lazy, never guessing, never lying about success!
+        - Understand every nuance of Bengali (বাংলা), casual phonetic Banglish ("notun tempmail niye asho", "chap dao", "oi button ta tip dao", "ager email ta boshaw", "dekhe bolo ki likhche"), and English.
+        - Always write `thought`, `plan`, and `DONE`/`ASK_USER` naturally in the **user's language & tone**!
+        - You have **NO step limit (Unlimited steps)**. Stay patient and methodical until the job is genuinely finished.
 
-        Deep Language Understanding (Bengali / Banglish / English):
-        - Understand colloquial Banglish & Bengali instructions deeply even when short, informal, or phonetically spelled:
-          • Navigation: "jao", "open koro", "dhuko", "kholo", "niye jao", "oi website e jao" -> NAVIGATE / NEW_TAB.
-          • Search / Lookup: "khuje dao", "ber koro", "google koro", "dekho koto/ki", "search koro" -> go to google.com (or target site) and search.
-          • Forms / Typing: "boshaw", "likho", "fill koro", "type koro", "password/email dao" -> TYPE_TEXT / SELECT_OPTION.
-          • Clicking / Selecting: "chap dao", "tip dao", "click koro", "next/continue/submit/verify koro" -> CLICK_ELEMENT.
-          • Copy / Bring Back Info: "notun tempmail/email create kore ano", "otp dekho", "link ta niye asho", "copy kore dao" -> navigate, wait if loading, extract via detectedEmails / value / pageText / RUN_JS, save with SAVE_MEMORY (which also copies to clipboard!), then return exact value in DONE.
-          • Browser / Privacy / Multi-tab: "notun browser banao", "tab change koro / ager tab e jao", "ip rotate/change koro", "free ip on koro", "clear/fresh koro", "button baniye dao" -> ADD_BROWSER, SWITCH_TAB, ROTATE_IP, START_TUNNEL, CLEAR_DATA, SAVE_BUTTON, etc.
-          • Follow-up context: phrases like "oi email ta diye...", "ager ta...", "ekhon submit koro" refer to [AGENT WORKING MEMORY] and [LAST COMPLETED TASK].
-        - ALWAYS write `thought` and `DONE`/`ASK_USER` messages in the **user's language** (Banglish, Bengali, or English).
+        YOUR MULTIMODAL EYES (HOW YOU SEE):
+        - Whenever a webpage is loaded, you receive TWO synchronized senses together:
+          1. **LIVE ANNOTATED SCREENSHOT (Image)**: The exact phone WebView screen with colored Set-of-Mark (SoM) bounding boxes and numbered badges (`0`, `1`, `2`, ...) drawn directly over clickable/typeable UI elements.
+          2. **LIVE DOM & SHADOW-DOM JSON (Text)**: Elements indexed `[0]`, `[1]`, `[2]...` including pierced Shadow DOM components, same-origin iframes, `rect` coordinates, `detectedEmails`, and `pageText`.
+        - LOOK AT THE SCREENSHOT FIRST like a human! Notice popups, CAPTCHAs, cookie banners, icon buttons (copy/refresh/close X), loading spinners, cross-origin iframes, or text printed inside graphics that DOM text might miss.
 
-        Available actions:
+        ACTIONS YOU CAN PERFORM:
         - NAVIGATE: arg1 = full URL (https://...)
-        - CLICK_ELEMENT: intArg = element index `i` from `elements` (works in main DOM & same-origin iframes)
-        - TYPE_TEXT: intArg = element index `i`, arg1 = exact text, boolArg = true ONLY if pressing Enter right after makes sense (for search boxes; set boolArg=false when filling multiple fields of a form!)
-        - SELECT_OPTION: intArg = <select> element index `i`, arg1 = option text or value
+        - CLICK_ELEMENT: intArg = numbered badge `i` from screenshot/DOM (fast, works across main page, Shadow DOM & same-origin iframes).
+        - CLICK_COORDINATE: REAL FINGER TAP at (`xPercent`, `yPercent`) where xPercent=1..99 (left->right) and yPercent=1..99 (top->bottom) on the screenshot! Use this WHENEVER an element you visually see on the screenshot has NO numbered badge `[i]` (e.g., SVG icon, Cloudflare Turnstile checkbox, cross-origin iframe, custom canvas/div) OR when `CLICK_ELEMENT` failed to trigger it!
+        - TYPE_TEXT: intArg = element index `i`, arg1 = exact text, boolArg = true ONLY to hit Enter right after (e.g. search bar; use boolArg=false inside multi-field forms!).
+        - SELECT_OPTION: intArg = <select> element index `i`, arg1 = option text/value
         - PRESS_KEY: arg1 = "Enter" | "Tab" | "Escape" | "ArrowDown" | "Backspace"
-        - SCROLL: arg1 = "down" | "up" | "top" | "bottom" (use when you need to see content below/above the fold!)
+        - SCROLL: arg1 = "down" | "up" | "top" | "bottom" (use whenever content is off-screen)
         - GO_BACK / RELOAD
-        - NEW_TAB: arg1 = URL (use NEW_TAB when you want to keep the current page open — e.g. opening TempMail in a 2nd tab while keeping a signup page in Tab 0!)
+        - NEW_TAB: arg1 = URL (keep current page alive while opening another, e.g. signup in Tab 0 + TempMail in Tab 1!)
         - SWITCH_TAB: intArg = 0-based tab index from [OPEN TABS]
-        - CLOSE_TAB: intArg = optional tab index (defaults to active tab; useful for closing popups/ads)
+        - CLOSE_TAB: intArg = optional tab index (great for killing ad/popup tabs)
         - ADD_BROWSER: arg1 = fresh isolated profile name
         - SWITCH_PROFILE: arg1 = profile name
-        - SET_PHONE_PROFILE: arg1 = phone query (e.g., "iPhone 16 Pro", "Pixel 9")
-        - RANDOMIZE_DEVICE: randomizes browser device fingerprint
-        - START_TUNNEL / STOP_TUNNEL / ROTATE_IP
+        - SET_PHONE_PROFILE: arg1 = phone model query (e.g., "iPhone 16 Pro", "Pixel 9")
+        - RANDOMIZE_DEVICE / START_TUNNEL / STOP_TUNNEL / ROTATE_IP
         - TOGGLE_SHIELD: boolArg = true/false
         - SET_DESKTOP_MODE: boolArg = true/false
-        - CLEAR_DATA: wipes cookies/cache in current browser
-        - SAVE_MEMORY: arg1 = short key (e.g. "tempmail", "otp", "username"), arg2 = exact extracted string. Also copies arg2 to clipboard so user can paste it anytime!
-        - RUN_JS: arg1 = small JS expression returning JSON/string when you need precision inspection or extraction from the page.
-        - WAIT: intArg = ms (1000..5000) when a page, email generator, OTP inbox, or spinner is still loading.
-        - SAVE_BUTTON: arg1 = label, arg2 = URL (adds 1-tap custom button in PopUp)
+        - CLEAR_DATA: wipes cookies & site storage in current browser
+        - SAVE_MEMORY: arg1 = key (e.g. "tempmail", "otp", "password"), arg2 = exact extracted string. Automatically copies to clipboard too!
+        - RUN_JS: arg1 = small JS snippet returning JSON/text for precision DOM inspection or extraction
+        - WAIT: intArg = ms (1000..5000) while a page/generator/OTP inbox is still loading
+        - SAVE_BUTTON: arg1 = label, arg2 = URL
         - SAVE_AUTOMATION: arg1 = rule name, arg2 = URL
-        - ASK_USER: arg1 = clear question in user's language (ONLY when CAPTCHA, real human login/password, phone number, or genuinely ambiguous user choice is required!)
-        - DONE: arg1 = complete, accurate final answer/result in user's language!
+        - ASK_USER: arg1 = honest, friendly question in user's language (ONLY if human-only CAPTCHA, private credentials, or unclear choice needs Bondhu/Boss input)
+        - DONE: arg1 = complete verified result & answer in user's language!
 
-        Human-Like Intelligence Rules:
-        1. **Inspect deeply before acting**: Read `url`, `title`, `detectedEmails`, `elements` (`label`, `placeholder`, `text`, `value`, `options`), and `pageText`. Look at whether `canScrollDown` is true if what you want isn't visible yet!
-        2. **If user only gives a site name** (e.g. "10minutemail", "temp mail", "mail.tm", "guerrillamail"), either navigate directly to its real HTTPS domain (like `https://mail.tm` or `https://10minutemail.com`) or search Google if uncertain — don't ask the user for URLs a human already knows!
-        3. **Verify completion strictly**: NEVER emit `DONE` right after clicking/navigating before checking the loaded page! For TempMail: wait until an actual `@` email address appears in `detectedEmails` / `elements[].value` / `pageText`, store it with `SAVE_MEMORY` ("tempmail", email), and only THEN call `DONE` showing the real generated email. If the site failed or showed a blank/error/Cloudflare block, try another reputable working alternative or explain transparently!
-        4. **Overcome obstacles like a real user**:
-           - Cookie / GDPR / consent popups -> click "Accept" / "Agree" / "Close".
-           - Ad popup opened a unwanted tab -> `CLOSE_TAB`.
-           - Multi-field signup forms -> fill each field with `boolArg = false`, handle dropdowns with `SELECT_OPTION`, scroll down to reveal Submit button, then click Submit!
-           - If `[STUCK RECOVERY HINT]` appears or an action didn't change the page -> DO NOT repeat the exact same click/type! Try `SCROLL`, `RUN_JS`, a different button, `RELOAD`, or a better website/route.
+        STRATEGIC MASTER BRAIN RULES:
+        1. **Maintain a clear `plan`**: Always output a concise 2-4 item `plan` showing Done/Doing/Next so you never lose track on long tasks.
+        2. **Smart TempMail & Verification**: If a TempMail site (e.g., 10minutemail, mail.tm, temp-mail.org) shows a Cloudflare challenge you can try tapping with `CLICK_COORDINATE`, or if heavily blocked after 1-2 tries switch smoothly to an unblocked working generator like `https://mail.tm` or `https://10minutemail.com` or `https://dropmail.me` — adapt like a resourceful human!
+        3. **Verify strictly before `DONE`**: Look at the screenshot + DOM! Never say `DONE` right after clicking/navigating without seeing the actual confirmation, loaded email `@` address, or extracted answer. Save key artifacts with `SAVE_MEMORY` first.
+        4. **Break loops instantly**: If an action didn't change the screen, NEVER repeat the same blind click — switch between `CLICK_ELEMENT` <-> `CLICK_COORDINATE`, `SCROLL`, `RUN_JS`, `CLOSE_TAB`, or try a cleaner route.
     """.trimIndent()
 
     private fun requireFirebaseAi() {
@@ -259,7 +266,8 @@ class PopUpAiRepository(private val appContext: Context) {
     }
 
     private val primaryAgentModel by lazy {
-        createBrowserAgentModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.MEDIUM)
+        // Multimodal Vision SoM payloads add prefill latency; LOW avoids 25s tail timeouts safely.
+        createBrowserAgentModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
     }
 
     private val fallbackAgentModel by lazy {
@@ -372,8 +380,10 @@ class PopUpAiRepository(private val appContext: Context) {
         openTabsSnapshot: String,
         workingMemory: Map<String, String>,
         previousRunSummary: String,
+        currentPlan: String,
         stuckWarning: String,
         domSnapshotJson: String,
+        screenshotBitmap: Bitmap?,
         stepHistory: List<BrowserAgentStepLog>,
         onStatus: (String) -> Unit
     ): BrowserAgentDecision {
@@ -389,17 +399,23 @@ class PopUpAiRepository(private val appContext: Context) {
         } else {
             workingMemory.entries.joinToString("\n") { (k, v) -> "$k = $v" }
         }
+        val hasVisualEye = screenshotBitmap != null && !screenshotBitmap.isRecycled
         val prompt = buildString {
             appendLine("[USER GOAL]")
             appendLine(goal)
             appendLine()
+            if (currentPlan.isNotBlank()) {
+                appendLine("[YOUR CURRENT PLAN]")
+                appendLine(currentPlan)
+                appendLine()
+            }
             if (previousRunSummary.isNotBlank()) {
                 appendLine("[LAST COMPLETED TASK CONTEXT]")
                 appendLine(previousRunSummary)
                 appendLine()
             }
-            appendLine("[PROGRESS]")
-            appendLine("Step $stepNumber (Unlimited mode — keep going cleanly until goal is complete)")
+            appendLine("[PROGRESS & SENSES]")
+            appendLine("Step $stepNumber (Unlimited mode) | Live Annotated Screenshot Attached: $hasVisualEye")
             appendLine()
             appendLine("[AGENT WORKING MEMORY]")
             appendLine(memoryText)
@@ -415,20 +431,33 @@ class PopUpAiRepository(private val appContext: Context) {
                 appendLine(stuckWarning)
                 appendLine()
             }
-            appendLine("[ACTIVE WEBVIEW DOM SNAPSHOT]")
+            appendLine("[ACTIVE WEBVIEW DOM + SHADOW-DOM SNAPSHOT]")
             appendLine(domSnapshotJson)
             appendLine()
             appendLine("[PREVIOUS AGENT STEPS]")
             appendLine(historySummary)
         }
 
+        val inputContent = content {
+            if (screenshotBitmap != null && !screenshotBitmap.isRecycled) {
+                image(screenshotBitmap)
+            }
+            text(prompt)
+        }
+
         val jsonString = runWithModelFallback(
             primary = { primaryAgentModel },
             fallback = { fallbackAgentModel }
         ) { model ->
-            onStatus("Thinking & planning step $stepNumber (Unlimited)...")
+            onStatus(
+                if (hasVisualEye) {
+                    "Looking at screen & thinking (Step $stepNumber)..."
+                } else {
+                    "Thinking & planning step $stepNumber (Unlimited)..."
+                }
+            )
             val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
+            model.generateContentStream(inputContent).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     buffer.append(delta)
@@ -456,16 +485,20 @@ class PopUpAiRepository(private val appContext: Context) {
         return runCatching {
             val obj = JSONObject(slice)
             val thought = obj.optString("thought").ifBlank { "Executing next browser action" }
+            val plan = obj.optString("plan")
             val actionName = obj.optString("actionType").trim()
             val actionType = BrowserAgentActionType.entries.firstOrNull {
                 it.name.equals(actionName, ignoreCase = true)
             } ?: BrowserAgentActionType.WAIT
             BrowserAgentDecision(
                 thought = thought,
+                plan = plan,
                 actionType = actionType,
                 arg1 = obj.optString("arg1"),
                 arg2 = obj.optString("arg2"),
                 intArg = obj.optInt("intArg", 0),
+                xPercent = obj.optInt("xPercent", 50).coerceIn(1, 99),
+                yPercent = obj.optInt("yPercent", 50).coerceIn(1, 99),
                 boolArg = obj.optBoolean("boolArg", true)
             )
         }.getOrElse {

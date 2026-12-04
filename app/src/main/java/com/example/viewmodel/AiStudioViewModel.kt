@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -226,36 +227,51 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
                     _agentState.update {
                         it.copy(
                             currentStep = stepNumber,
-                            currentStatus = "Step $stepNumber: Observing live page & DOM..."
+                            currentStatus = "Step $stepNumber: Seeing screen & reading DOM..."
                         )
                     }
 
                     val domSnapshot = bvm.observeActiveTabDom()
+                    val annotatedScreenshot = bvm.captureActiveTabAnnotatedScreenshot(domSnapshot)
                     val appSnapshot = buildAppContextSnapshot()
                     val tabsSnapshot = buildOpenTabsSnapshot(bvm)
                     val currentHistory = _agentState.value.steps
                     val currentMemory = _agentState.value.workingMemory
+                    val currentPlan = _agentState.value.activePlan
                     val domSignature = buildDomSignature(bvm, domSnapshot)
                     val stuckWarning = if (repeatCount >= 2) {
-                        "Your last action ($lastSignature) repeated $repeatCount times with little/no DOM change. Stop repeating it! Inspect carefully: try SCROLL down/up, RUN_JS to extract or click directly, CLICK a different element index, RELOAD, NEW_TAB, or a working alternative URL."
+                        "Your last action ($lastSignature) repeated $repeatCount times with little/no screen or DOM change. Stop repeating it! Look closely at the screenshot: try CLICK_COORDINATE on the visual button/icon coordinates (xPercent, yPercent), SCROLL down/up, RUN_JS, CLOSE_TAB, RELOAD, or a better site."
                     } else {
                         ""
                     }
 
-                    val decision = planWithTransientRetry(
-                        goal = effectiveGoal,
-                        stepNumber = stepNumber,
-                        popUpStateSnapshot = appSnapshot,
-                        openTabsSnapshot = tabsSnapshot,
-                        workingMemory = currentMemory,
-                        previousRunSummary = if (isReplyToQuestion) "" else lastCompletedAgentSummary,
-                        stuckWarning = stuckWarning,
-                        domSnapshotJson = domSnapshot,
-                        stepHistory = currentHistory
-                    )
+                    val decision = try {
+                        planWithTransientRetry(
+                            goal = effectiveGoal,
+                            stepNumber = stepNumber,
+                            popUpStateSnapshot = appSnapshot,
+                            openTabsSnapshot = tabsSnapshot,
+                            workingMemory = currentMemory,
+                            previousRunSummary = if (isReplyToQuestion) "" else lastCompletedAgentSummary,
+                            currentPlan = currentPlan,
+                            stuckWarning = stuckWarning,
+                            domSnapshotJson = domSnapshot,
+                            screenshotBitmap = annotatedScreenshot,
+                            stepHistory = currentHistory
+                        )
+                    } finally {
+                        runCatching {
+                            if (annotatedScreenshot != null && !annotatedScreenshot.isRecycled) {
+                                annotatedScreenshot.recycle()
+                            }
+                        }
+                    }
 
                     _agentState.update {
-                        it.copy(currentStatus = "Step $stepNumber: ${decision.thought}")
+                        it.copy(
+                            activePlan = decision.plan.ifBlank { it.activePlan },
+                            currentStatus = "Step $stepNumber: ${decision.thought}"
+                        )
                     }
 
                     when (decision.actionType) {
@@ -309,7 +325,11 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
                         }
 
                         else -> {
-                            val actionSig = "${decision.actionType.name}:${decision.intArg}:${decision.arg1.take(40)}"
+                            val actionSig = if (decision.actionType == BrowserAgentActionType.CLICK_COORDINATE) {
+                                "${decision.actionType.name}:${decision.xPercent}x${decision.yPercent}"
+                            } else {
+                                "${decision.actionType.name}:${decision.intArg}:${decision.arg1.take(40)}"
+                            }
                             if (actionSig == lastSignature && domSignature == lastDomSignature && decision.actionType != BrowserAgentActionType.WAIT) {
                                 repeatCount++
                             } else {
@@ -366,8 +386,10 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
         openTabsSnapshot: String,
         workingMemory: Map<String, String>,
         previousRunSummary: String,
+        currentPlan: String,
         stuckWarning: String,
         domSnapshotJson: String,
+        screenshotBitmap: Bitmap?,
         stepHistory: List<BrowserAgentStepLog>
     ): BrowserAgentDecision {
         var attempt = 0
@@ -380,8 +402,10 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
                     openTabsSnapshot = openTabsSnapshot,
                     workingMemory = workingMemory,
                     previousRunSummary = previousRunSummary,
+                    currentPlan = currentPlan,
                     stuckWarning = stuckWarning,
                     domSnapshotJson = domSnapshotJson,
+                    screenshotBitmap = screenshotBitmap,
                     stepHistory = stepHistory,
                     onStatus = { statusText ->
                         _agentState.update { state -> state.copy(currentStatus = statusText) }
@@ -445,6 +469,17 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
                 } else {
                     val err = obj?.optString("error").orEmpty().ifBlank { raw.ifBlank { "Click failed" } }
                     Triple("CLICK [$idx]", err, true)
+                }
+            }
+
+            BrowserAgentActionType.CLICK_COORDINATE -> {
+                val x = decision.xPercent.coerceIn(1, 99)
+                val y = decision.yPercent.coerceIn(1, 99)
+                val tapped = bvm.tapActiveTabAtPercent(x, y)
+                if (tapped) {
+                    Triple("TAP ($x%, $y%)", "Tapped screen coordinate", false)
+                } else {
+                    Triple("TAP ($x%, $y%)", "Could not tap WebView (open a webpage first)", true)
                 }
             }
 
@@ -683,6 +718,7 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
             BrowserAgentActionType.GO_BACK,
             BrowserAgentActionType.NEW_TAB -> 1400L
             BrowserAgentActionType.CLICK_ELEMENT,
+            BrowserAgentActionType.CLICK_COORDINATE,
             BrowserAgentActionType.TYPE_TEXT,
             BrowserAgentActionType.SELECT_OPTION,
             BrowserAgentActionType.PRESS_KEY -> 1100L
@@ -698,6 +734,7 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
             BrowserAgentActionType.GO_BACK,
             BrowserAgentActionType.NEW_TAB,
             BrowserAgentActionType.CLICK_ELEMENT,
+            BrowserAgentActionType.CLICK_COORDINATE,
             BrowserAgentActionType.TYPE_TEXT,
             BrowserAgentActionType.PRESS_KEY
         )
@@ -742,11 +779,15 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
                 val permissionGranted = _fullPermissionEnabled.value
                 val logs = mutableListOf<String>()
                 var blocked = false
+                var agentLaunchGoal = ""
 
                 if (result.actions.isNotEmpty()) {
                     if (permissionGranted) {
                         for (action in result.actions) {
                             logs.addAll(applyAction(action))
+                            if (action.type == AiActionType.LAUNCH_BROWSER_AGENT && action.stringArg1.isNotBlank()) {
+                                agentLaunchGoal = action.stringArg1.trim()
+                            }
                         }
                     } else {
                         blocked = true
@@ -763,6 +804,10 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
                     )
                 )
                 _uiState.value = AiRequestUiState.Success(result.reply)
+                if (agentLaunchGoal.isNotBlank()) {
+                    setMode(AiStudioMode.BROWSER_AGENT)
+                    startBrowserAgent(agentLaunchGoal)
+                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI request timed out", e)
                 val msg = "Request timed out. Please try again."
@@ -1009,6 +1054,13 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
 
             AiActionType.EXECUTE_STEPS -> {
                 logs.addAll(executeSteps(action.steps))
+            }
+
+            AiActionType.LAUNCH_BROWSER_AGENT -> {
+                val goal = action.stringArg1.trim()
+                if (goal.isNotBlank()) {
+                    logs.add("Launching Visual Browser Agent: ${goal.take(60)}")
+                }
             }
         }
         return logs

@@ -790,6 +790,21 @@ private fun BrowserAgentConsole(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    if (agentState.activePlan.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Plan: ${agentState.activePlan}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                     if (agentState.currentStatus.isNotBlank()) {
                         Text(
                             text = agentState.currentStatus,
@@ -848,13 +863,13 @@ private fun BrowserAgentConsole(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Autonomous Browser Agent",
+                    text = "Visual AI Partner • Unlimited Steps",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Observes live DOM elements [0], [1], [2]... inside PopUp WebView, clicks links, types into forms, scrolls pages, and operates PopUp controls autonomously.",
+                    text = "Sees live annotated WebView screenshots, pierces Shadow DOM & iframes, taps exact screen coordinates, fills forms, and follows your instructions like a loyal partner.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
