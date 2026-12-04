@@ -2,9 +2,9 @@ package com.example.ai
 
 import java.util.UUID
 
-enum class AiProvider(val displayName: String, val subtitle: String) {
-    GEMINI_AI_STUDIO("AI Studio (Gemini)", "Keyless via Firebase AI Logic"),
-    CLAUDE_AI("Claude AI", "Anthropic Sonnet via Secrets key")
+enum class AiStudioMode(val displayName: String, val subtitle: String) {
+    ASSISTANT("AI Studio Chat", "Edit PopUp, Buttons & Automations"),
+    BROWSER_AGENT("Browser Agent", "Autonomous Browser Use & UI Control")
 }
 
 enum class AiTriggerType(val label: String) {
@@ -102,10 +102,62 @@ data class AiAgentResponse(
     val actions: List<AiAgentAction> = emptyList()
 )
 
+enum class BrowserAgentActionType {
+    NAVIGATE,
+    CLICK_ELEMENT,
+    TYPE_TEXT,
+    SCROLL,
+    GO_BACK,
+    RELOAD,
+    NEW_TAB,
+    ADD_BROWSER,
+    SWITCH_PROFILE,
+    SET_PHONE_PROFILE,
+    ROTATE_IP,
+    START_TUNNEL,
+    STOP_TUNNEL,
+    TOGGLE_SHIELD,
+    SET_DESKTOP_MODE,
+    RUN_JS,
+    WAIT,
+    SAVE_BUTTON,
+    SAVE_AUTOMATION,
+    ASK_USER,
+    DONE
+}
+
+data class BrowserAgentDecision(
+    val thought: String,
+    val actionType: BrowserAgentActionType,
+    val arg1: String = "",
+    val arg2: String = "",
+    val intArg: Int = 0,
+    val boolArg: Boolean = true
+)
+
+data class BrowserAgentStepLog(
+    val stepNumber: Int,
+    val thought: String,
+    val actionSummary: String,
+    val resultSummary: String,
+    val isError: Boolean = false,
+    val isDone: Boolean = false
+)
+
+data class BrowserAgentRunState(
+    val isRunning: Boolean = false,
+    val goal: String = "",
+    val currentStatus: String = "",
+    val currentStep: Int = 0,
+    val maxSteps: Int = 15,
+    val steps: List<BrowserAgentStepLog> = emptyList(),
+    val awaitingUserQuestion: String? = null
+)
+
 data class AiChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val isUser: Boolean,
-    val provider: AiProvider,
+    val mode: AiStudioMode,
     val text: String,
     val executedLogs: List<String> = emptyList(),
     val blockedByPermission: Boolean = false,

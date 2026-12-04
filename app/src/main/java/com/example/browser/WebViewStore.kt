@@ -1051,6 +1051,30 @@ class WebViewStore(private val appContext: Context) {
         return true
     }
 
+    suspend fun evaluateJavascriptSuspend(
+        browserId: String,
+        tabId: String,
+        script: String
+    ): String = withContext(Dispatchers.Main) {
+        val wv = holders[key(browserId, tabId)]?.webView
+            ?: return@withContext "{\"error\":\"No active WebView\"}"
+        suspendCancellableCoroutine { cont ->
+            wv.evaluateJavascript(script) { raw ->
+                val normalized = decodeWebViewJsResult(raw)
+                if (cont.isActive) cont.resume(normalized)
+            }
+        }
+    }
+
+    private fun decodeWebViewJsResult(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed == "null" || trimmed == "undefined") return ""
+        return runCatching {
+            val parsed = org.json.JSONTokener(trimmed).nextValue()
+            parsed?.toString().orEmpty()
+        }.getOrDefault(trimmed)
+    }
+
     fun destroyTab(browserId: String, tabId: String) {
         val k = key(browserId, tabId)
         if (activeFocusedKey == k) activeFocusedKey = ""

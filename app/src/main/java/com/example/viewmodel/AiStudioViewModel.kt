@@ -9,12 +9,17 @@ import com.example.ai.AiAgentAction
 import com.example.ai.AiAutomationRule
 import com.example.ai.AiChatMessage
 import com.example.ai.AiCustomButton
-import com.example.ai.AiProvider
 import com.example.ai.AiRequestUiState
 import com.example.ai.AiStep
 import com.example.ai.AiStepType
+import com.example.ai.AiStudioMode
 import com.example.ai.AiTriggerType
 import com.example.ai.AiWorkspaceStore
+import com.example.ai.BrowserAgentActionType
+import com.example.ai.BrowserAgentDecision
+import com.example.ai.BrowserAgentDomBridge
+import com.example.ai.BrowserAgentRunState
+import com.example.ai.BrowserAgentStepLog
 import com.example.ai.PopUpAiRepository
 import com.example.browser.BrowserCatalog
 import kotlinx.coroutines.CancellationException
@@ -29,20 +34,21 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 private const val TAG = "AiStudioViewModel"
 
 class AiStudioViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = AiWorkspaceStore(application)
-    private val repository = PopUpAiRepository()
+    private val repository = PopUpAiRepository(application)
 
     private var browserViewModel: BrowserViewModel? = null
     private var pinnedLinksViewModel: PinnedLinksViewModel? = null
     private var observersStarted = false
 
-    private val _selectedProvider = MutableStateFlow(store.loadProvider())
-    val selectedProvider: StateFlow<AiProvider> = _selectedProvider.asStateFlow()
+    private val _selectedMode = MutableStateFlow(store.loadMode())
+    val selectedMode: StateFlow<AiStudioMode> = _selectedMode.asStateFlow()
 
     private val _fullPermissionEnabled = MutableStateFlow(store.loadFullPermissionEnabled())
     val fullPermissionEnabled: StateFlow<Boolean> = _fullPermissionEnabled.asStateFlow()
@@ -59,7 +65,11 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
     private val _uiState = MutableStateFlow<AiRequestUiState>(AiRequestUiState.Idle)
     val uiState: StateFlow<AiRequestUiState> = _uiState.asStateFlow()
 
+    private val _agentState = MutableStateFlow(BrowserAgentRunState())
+    val agentState: StateFlow<BrowserAgentRunState> = _agentState.asStateFlow()
+
     private val intervalJobs = mutableMapOf<String, Job>()
+    private var agentJob: Job? = null
 
     init {
         reconcileIntervalAutomations()
@@ -104,9 +114,9 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun setProvider(provider: AiProvider) {
-        _selectedProvider.value = provider
-        store.saveProvider(provider)
+    fun setMode(mode: AiStudioMode) {
+        _selectedMode.value = mode
+        store.saveMode(mode)
     }
 
     fun setFullPermissionEnabled(enabled: Boolean) {
@@ -116,6 +126,7 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
             reconcileIntervalAutomations()
             browserViewModel?.notifyMessage("PopUp AI Full Permission ON (in-app only)")
         } else {
+            stopBrowserAgent("Stopped because Full Permission was turned OFF")
             intervalJobs.values.forEach { it.cancel() }
             intervalJobs.clear()
             browserViewModel?.notifyMessage("PopUp AI Full Permission OFF (read-only)")
@@ -128,15 +139,418 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
         _uiState.value = AiRequestUiState.Idle
     }
 
+    fun clearBrowserAgentLogs() {
+        if (_agentState.value.isRunning) return
+        _agentState.value = BrowserAgentRunState()
+    }
+
+    fun stopBrowserAgent(reason: String = "Stopped by user") {
+        val current = _agentState.value
+        agentJob?.cancel()
+        agentJob = null
+        if (current.isRunning || current.steps.isNotEmpty()) {
+            _agentState.update {
+                it.copy(
+                    isRunning = false,
+                    currentStatus = reason
+                )
+            }
+        }
+    }
+
+    fun startBrowserAgent(rawGoal: String) {
+        val input = rawGoal.trim()
+        if (input.isBlank()) return
+        if (_agentState.value.isRunning) return
+
+        if (!_fullPermissionEnabled.value) {
+            _agentState.value = BrowserAgentRunState(
+                isRunning = false,
+                goal = input,
+                currentStatus = "Turn ON Full In-App Permission so Browser Agent can control WebView & PopUp.",
+                steps = listOf(
+                    BrowserAgentStepLog(
+                        stepNumber = 1,
+                        thought = "Permission check failed",
+                        actionSummary = "Permission Check",
+                        resultSummary = "Full In-App Permission is OFF. Please turn it ON above.",
+                        isError = true
+                    )
+                )
+            )
+            return
+        }
+
+        val previousState = _agentState.value
+        val isReplyToQuestion = !previousState.awaitingUserQuestion.isNullOrBlank() && previousState.goal.isNotBlank()
+        val effectiveGoal = if (isReplyToQuestion) {
+            "${previousState.goal}\n[User answer to agent question '${previousState.awaitingUserQuestion}']: $input"
+        } else {
+            input
+        }
+
+        val initialSteps = if (isReplyToQuestion) previousState.steps else emptyList()
+        val maxSteps = 15
+
+        _agentState.value = BrowserAgentRunState(
+            isRunning = true,
+            goal = effectiveGoal,
+            currentStatus = "Starting Browser Agent...",
+            currentStep = initialSteps.size,
+            maxSteps = maxSteps,
+            steps = initialSteps,
+            awaitingUserQuestion = null
+        )
+
+        agentJob = viewModelScope.launch {
+            val bvm = browserViewModel
+            if (bvm == null) {
+                _agentState.update {
+                    it.copy(isRunning = false, currentStatus = "Browser controller is not ready.")
+                }
+                return@launch
+            }
+
+            try {
+                val startIndex = initialSteps.size + 1
+                for (stepNumber in startIndex..maxSteps) {
+                    if (!isActive || !_fullPermissionEnabled.value) break
+
+                    _agentState.update {
+                        it.copy(
+                            currentStep = stepNumber,
+                            currentStatus = "Step $stepNumber/$maxSteps: Observing page DOM..."
+                        )
+                    }
+
+                    val domSnapshot = bvm.observeActiveTabDom()
+                    val appSnapshot = buildAppContextSnapshot()
+                    val currentHistory = _agentState.value.steps
+
+                    val decision = repository.planNextBrowserAgentStep(
+                        goal = effectiveGoal,
+                        stepNumber = stepNumber,
+                        maxSteps = maxSteps,
+                        popUpStateSnapshot = appSnapshot,
+                        domSnapshotJson = domSnapshot,
+                        stepHistory = currentHistory,
+                        onStatus = { statusText ->
+                            _agentState.update { state -> state.copy(currentStatus = statusText) }
+                        }
+                    )
+
+                    _agentState.update {
+                        it.copy(currentStatus = "Step $stepNumber: ${decision.thought}")
+                    }
+
+                    when (decision.actionType) {
+                        BrowserAgentActionType.DONE -> {
+                            val summary = decision.arg1.trim().ifBlank { decision.thought }
+                            val log = BrowserAgentStepLog(
+                                stepNumber = stepNumber,
+                                thought = decision.thought,
+                                actionSummary = "DONE",
+                                resultSummary = summary,
+                                isDone = true
+                            )
+                            _agentState.update {
+                                it.copy(
+                                    isRunning = false,
+                                    currentStatus = summary,
+                                    steps = it.steps + log
+                                )
+                            }
+                            appendMessage(
+                                AiChatMessage(
+                                    isUser = false,
+                                    mode = AiStudioMode.BROWSER_AGENT,
+                                    text = "Browser Agent completed ($stepNumber steps): $summary",
+                                    executedLogs = listOf("Goal: $effectiveGoal")
+                                )
+                            )
+                            return@launch
+                        }
+
+                        BrowserAgentActionType.ASK_USER -> {
+                            val question = decision.arg1.trim().ifBlank { decision.thought }
+                            val log = BrowserAgentStepLog(
+                                stepNumber = stepNumber,
+                                thought = decision.thought,
+                                actionSummary = "ASK_USER",
+                                resultSummary = question
+                            )
+                            _agentState.update {
+                                it.copy(
+                                    isRunning = false,
+                                    currentStatus = "Waiting for your input: $question",
+                                    awaitingUserQuestion = question,
+                                    steps = it.steps + log
+                                )
+                            }
+                            return@launch
+                        }
+
+                        else -> {
+                            val (actionSummary, resultSummary, isErr) = executeBrowserAgentDecision(bvm, decision)
+                            val log = BrowserAgentStepLog(
+                                stepNumber = stepNumber,
+                                thought = decision.thought,
+                                actionSummary = actionSummary,
+                                resultSummary = resultSummary,
+                                isError = isErr
+                            )
+                            _agentState.update {
+                                it.copy(
+                                    steps = it.steps + log,
+                                    currentStatus = "$actionSummary -> $resultSummary"
+                                )
+                            }
+                            waitForPageAndUiToSettle(bvm, decision.actionType)
+                        }
+                    }
+                }
+
+                _agentState.update {
+                    it.copy(
+                        isRunning = false,
+                        currentStatus = "Reached max $maxSteps steps. You can send another instruction to continue."
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Browser Agent error", e)
+                val errMsg = e.localizedMessage ?: "Browser Agent encountered an error."
+                _agentState.update {
+                    it.copy(
+                        isRunning = false,
+                        currentStatus = errMsg,
+                        steps = it.steps + BrowserAgentStepLog(
+                            stepNumber = (it.steps.lastOrNull()?.stepNumber ?: 0) + 1,
+                            thought = "Execution error",
+                            actionSummary = "ERROR",
+                            resultSummary = errMsg,
+                            isError = true
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun executeBrowserAgentDecision(
+        bvm: BrowserViewModel,
+        decision: BrowserAgentDecision
+    ): Triple<String, String, Boolean> {
+        return when (decision.actionType) {
+            BrowserAgentActionType.NAVIGATE -> {
+                val url = decision.arg1.trim()
+                if (url.isBlank()) {
+                    Triple("NAVIGATE", "Empty URL provided", true)
+                } else {
+                    bvm.navigateToUrl(url)
+                    Triple("NAVIGATE $url", "Loading page", false)
+                }
+            }
+
+            BrowserAgentActionType.CLICK_ELEMENT -> {
+                val idx = decision.intArg
+                val raw = bvm.executeActiveTabAgentScript(BrowserAgentDomBridge.buildClickElementScript(idx))
+                val obj = runCatching { JSONObject(raw) }.getOrNull()
+                val ok = obj?.optBoolean("ok", false) == true
+                if (ok) {
+                    val label = obj?.optString("label").orEmpty().ifBlank { "element" }
+                    Triple("CLICK [$idx] '$label'", "Clicked", false)
+                } else {
+                    val err = obj?.optString("error").orEmpty().ifBlank { raw.ifBlank { "Click failed" } }
+                    Triple("CLICK [$idx]", err, true)
+                }
+            }
+
+            BrowserAgentActionType.TYPE_TEXT -> {
+                val idx = decision.intArg
+                val text = decision.arg1
+                val submit = decision.boolArg
+                val raw = bvm.executeActiveTabAgentScript(
+                    BrowserAgentDomBridge.buildTypeElementScript(idx, text, submit)
+                )
+                val obj = runCatching { JSONObject(raw) }.getOrNull()
+                val ok = obj?.optBoolean("ok", false) == true
+                if (ok) {
+                    Triple("TYPE [$idx] '${text.take(24)}'${if (submit) " + Enter" else ""}", "Typed", false)
+                } else {
+                    val err = obj?.optString("error").orEmpty().ifBlank { raw.ifBlank { "Type failed" } }
+                    Triple("TYPE [$idx]", err, true)
+                }
+            }
+
+            BrowserAgentActionType.SCROLL -> {
+                val dir = decision.arg1.trim().ifBlank { "down" }
+                val raw = bvm.executeActiveTabAgentScript(BrowserAgentDomBridge.buildScrollScript(dir))
+                val obj = runCatching { JSONObject(raw) }.getOrNull()
+                val ok = obj?.optBoolean("ok", false) == true
+                if (ok) {
+                    Triple("SCROLL $dir", "scrollY=${obj?.optInt("scrollY") ?: 0}", false)
+                } else {
+                    Triple("SCROLL $dir", obj?.optString("error").orEmpty().ifBlank { "Scroll failed" }, true)
+                }
+            }
+
+            BrowserAgentActionType.GO_BACK -> {
+                val went = bvm.goBack()
+                Triple("GO_BACK", if (went) "Navigated back" else "Already at root", !went)
+            }
+
+            BrowserAgentActionType.RELOAD -> {
+                bvm.reload()
+                Triple("RELOAD", "Reloading active tab", false)
+            }
+
+            BrowserAgentActionType.NEW_TAB -> {
+                val url = decision.arg1.trim()
+                bvm.addTab(url)
+                Triple("NEW_TAB ${url.ifBlank { "Home" }}", "Opened new tab", false)
+            }
+
+            BrowserAgentActionType.ADD_BROWSER -> {
+                val name = decision.arg1.trim()
+                bvm.addBrowser(name)
+                Triple("ADD_BROWSER ${name.ifBlank { "Auto" }}", "Created isolated browser", false)
+            }
+
+            BrowserAgentActionType.SWITCH_PROFILE -> {
+                val matched = bvm.switchBrowserByQuery(decision.arg1)
+                if (matched != null) {
+                    Triple("SWITCH_PROFILE '$matched'", "Switched workspace", false)
+                } else {
+                    Triple("SWITCH_PROFILE '${decision.arg1}'", "Workspace not found", true)
+                }
+            }
+
+            BrowserAgentActionType.SET_PHONE_PROFILE -> {
+                val matched = bvm.selectPhoneProfileByQuery(decision.arg1)
+                if (matched != null) {
+                    Triple("SET_PHONE '$matched'", "Updated phone UA", false)
+                } else {
+                    Triple("SET_PHONE '${decision.arg1}'", "Phone profile not found", true)
+                }
+            }
+
+            BrowserAgentActionType.ROTATE_IP -> {
+                bvm.rotateTunnelIp()
+                Triple("ROTATE_IP", "Rotated Free IP tunnel", false)
+            }
+
+            BrowserAgentActionType.START_TUNNEL -> {
+                bvm.setTunnelEnabled(true)
+                Triple("START_TUNNEL", "Enabled Free IP tunnel", false)
+            }
+
+            BrowserAgentActionType.STOP_TUNNEL -> {
+                bvm.setTunnelEnabled(false)
+                Triple("STOP_TUNNEL", "Stopped Free IP tunnel", false)
+            }
+
+            BrowserAgentActionType.TOGGLE_SHIELD -> {
+                bvm.setPrivacyShieldEnabled(decision.boolArg)
+                Triple("SHIELD ${if (decision.boolArg) "ON" else "OFF"}", "Updated Privacy Shield", false)
+            }
+
+            BrowserAgentActionType.SET_DESKTOP_MODE -> {
+                bvm.setDesktopModeEnabled(decision.boolArg)
+                Triple("DESKTOP ${if (decision.boolArg) "ON" else "OFF"}", "Updated Desktop Mode", false)
+            }
+
+            BrowserAgentActionType.RUN_JS -> {
+                val res = bvm.executeActiveTabAgentScript(decision.arg1)
+                Triple("RUN_JS", res.take(180).ifBlank { "Executed JS" }, false)
+            }
+
+            BrowserAgentActionType.WAIT -> {
+                val ms = decision.intArg.coerceIn(700, 4000).toLong()
+                delay(ms)
+                Triple("WAIT ${ms}ms", "Waited", false)
+            }
+
+            BrowserAgentActionType.SAVE_BUTTON -> {
+                val label = decision.arg1.trim().ifBlank { "Agent Action" }
+                val targetUrl = decision.arg2.trim().ifBlank { bvm.currentBrowser()?.activeTab?.url.orEmpty() }
+                val steps = if (targetUrl.isNotBlank()) listOf(AiStep(AiStepType.OPEN_URL, arg1 = targetUrl)) else emptyList()
+                val newBtn = AiCustomButton(
+                    label = label,
+                    iconKey = "bolt",
+                    colorHex = "#10B981",
+                    steps = steps
+                )
+                _customButtons.update { list -> list.filterNot { it.label.equals(label, ignoreCase = true) } + newBtn }
+                store.saveCustomButtons(_customButtons.value)
+                Triple("SAVE_BUTTON '$label'", "Added custom button", false)
+            }
+
+            BrowserAgentActionType.SAVE_AUTOMATION -> {
+                val name = decision.arg1.trim().ifBlank { "Agent Workflow" }
+                val targetUrl = decision.arg2.trim().ifBlank { bvm.currentBrowser()?.activeTab?.url.orEmpty() }
+                val steps = if (targetUrl.isNotBlank()) listOf(AiStep(AiStepType.OPEN_URL, arg1 = targetUrl)) else emptyList()
+                val rule = AiAutomationRule(
+                    name = name,
+                    description = "Saved by Browser Agent",
+                    enabled = true,
+                    trigger = AiTriggerType.MANUAL,
+                    steps = steps
+                )
+                _automationRules.update { list -> list.filterNot { it.name.equals(name, ignoreCase = true) } + rule }
+                store.saveAutomationRules(_automationRules.value)
+                Triple("SAVE_AUTOMATION '$name'", "Saved automation rule", false)
+            }
+
+            BrowserAgentActionType.ASK_USER,
+            BrowserAgentActionType.DONE -> Triple(decision.actionType.name, decision.arg1, false)
+        }
+    }
+
+    private suspend fun waitForPageAndUiToSettle(
+        bvm: BrowserViewModel,
+        actionType: BrowserAgentActionType
+    ) {
+        val baseDelay = when (actionType) {
+            BrowserAgentActionType.NAVIGATE,
+            BrowserAgentActionType.RELOAD,
+            BrowserAgentActionType.GO_BACK,
+            BrowserAgentActionType.NEW_TAB -> 1300L
+            BrowserAgentActionType.CLICK_ELEMENT,
+            BrowserAgentActionType.TYPE_TEXT -> 1000L
+            BrowserAgentActionType.WAIT -> 200L
+            else -> 650L
+        }
+        delay(baseDelay)
+
+        val shouldWaitForLoad = actionType in setOf(
+            BrowserAgentActionType.NAVIGATE,
+            BrowserAgentActionType.RELOAD,
+            BrowserAgentActionType.GO_BACK,
+            BrowserAgentActionType.NEW_TAB,
+            BrowserAgentActionType.CLICK_ELEMENT,
+            BrowserAgentActionType.TYPE_TEXT
+        )
+        if (shouldWaitForLoad) {
+            var waited = 0L
+            while (waited < 5_000L && bvm.currentBrowser()?.activeTab?.isLoading == true) {
+                delay(350L)
+                waited += 350L
+            }
+            delay(300L)
+        }
+    }
+
     fun sendPrompt(rawPrompt: String) {
         val prompt = rawPrompt.trim()
         if (prompt.isBlank()) return
         if (_uiState.value is AiRequestUiState.Loading || _uiState.value is AiRequestUiState.Streaming) return
 
-        val provider = _selectedProvider.value
+        val mode = AiStudioMode.ASSISTANT
         val userMsg = AiChatMessage(
             isUser = true,
-            provider = provider,
+            mode = mode,
             text = prompt
         )
         val priorHistory = _chatMessages.value
@@ -146,8 +560,7 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
             _uiState.value = AiRequestUiState.Loading
             try {
                 val snapshot = buildAppContextSnapshot()
-                val result = repository.sendPrompt(
-                    provider = provider,
+                val result = repository.sendAssistantPrompt(
                     userPrompt = prompt,
                     appContextSnapshot = snapshot,
                     recentHistory = priorHistory,
@@ -173,7 +586,7 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
                 appendMessage(
                     AiChatMessage(
                         isUser = false,
-                        provider = provider,
+                        mode = mode,
                         text = result.reply,
                         executedLogs = logs,
                         blockedByPermission = blocked
@@ -183,22 +596,22 @@ class AiStudioViewModel(application: Application) : AndroidViewModel(application
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI request timed out", e)
                 val msg = "Request timed out. Please try again."
-                appendError(provider, msg)
+                appendError(mode, msg)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI request failed", e)
                 val msg = e.localizedMessage ?: "AI request failed."
-                appendError(provider, msg)
+                appendError(mode, msg)
             }
         }
     }
 
-    private fun appendError(provider: AiProvider, message: String) {
+    private fun appendError(mode: AiStudioMode, message: String) {
         appendMessage(
             AiChatMessage(
                 isUser = false,
-                provider = provider,
+                mode = mode,
                 text = message,
                 isError = true
             )

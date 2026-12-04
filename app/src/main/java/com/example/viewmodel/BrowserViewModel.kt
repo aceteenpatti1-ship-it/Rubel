@@ -2341,6 +2341,34 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         return true
     }
 
+    suspend fun observeActiveTabDom(): String {
+        val browser = currentBrowser()
+            ?: return "{\"screen\":\"HOME\",\"url\":\"\",\"title\":\"Home\",\"elements\":[],\"note\":\"No active browser session\"}"
+        val tab = browser.activeTab
+            ?: return "{\"screen\":\"HOME\",\"url\":\"\",\"title\":\"Home\",\"elements\":[],\"note\":\"No active tab\"}"
+        if (tab.url.isBlank()) {
+            return "{\"screen\":\"HOME\",\"url\":\"\",\"title\":\"Home\",\"elements\":[],\"note\":\"On PopUp Home Screen. Use NAVIGATE with a URL (like https://www.google.com) to open a webpage.\"}"
+        }
+        return kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+            webViewStore.evaluateJavascriptSuspend(
+                browserId = browser.id,
+                tabId = tab.id,
+                script = com.example.ai.BrowserAgentDomBridge.buildObserveDomScript()
+            )
+        }?.ifBlank {
+            "{\"screen\":\"WEBVIEW\",\"url\":\"${tab.url}\",\"title\":\"${tab.title}\",\"isLoading\":${tab.isLoading},\"elements\":[]}"
+        } ?: "{\"screen\":\"WEBVIEW\",\"url\":\"${tab.url}\",\"title\":\"${tab.title}\",\"isLoading\":${tab.isLoading},\"note\":\"DOM observation timed out\",\"elements\":[]}"
+    }
+
+    suspend fun executeActiveTabAgentScript(script: String): String {
+        val browser = currentBrowser() ?: return "{\"ok\":false,\"error\":\"No active browser\"}"
+        val tab = browser.activeTab ?: return "{\"ok\":false,\"error\":\"No active tab\"}"
+        if (tab.url.isBlank()) return "{\"ok\":false,\"error\":\"No webpage loaded (currently on Home)\"}"
+        return kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+            webViewStore.evaluateJavascriptSuspend(browser.id, tab.id, script)
+        } ?: "{\"ok\":false,\"error\":\"JS execution timed out\"}"
+    }
+
     private fun copyToClipboard(label: String, text: String) {
         val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, text))

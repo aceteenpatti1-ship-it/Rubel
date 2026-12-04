@@ -168,8 +168,8 @@ fun AboutDrawerSheet(
                 Box(modifier = Modifier.padding(10.dp)) {
                     DrawerFeatureRow(
                         icon = Icons.Rounded.AutoAwesome,
-                        title = "PopUp AI Studio (Gemini & Claude)",
-                        description = "In-app AI agent with Full Permission toggle to add buttons & run automations inside PopUp."
+                        title = "PopUp AI Studio & Browser Agent",
+                        description = "Autonomous Browser Use agent + AI editor with Full Permission toggle (sandboxed inside PopUp)."
                     )
                 }
             }

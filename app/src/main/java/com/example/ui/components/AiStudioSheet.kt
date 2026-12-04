@@ -46,9 +46,13 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +60,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -85,8 +90,10 @@ import androidx.compose.ui.unit.dp
 import com.example.ai.AiAutomationRule
 import com.example.ai.AiChatMessage
 import com.example.ai.AiCustomButton
-import com.example.ai.AiProvider
 import com.example.ai.AiRequestUiState
+import com.example.ai.AiStudioMode
+import com.example.ai.BrowserAgentRunState
+import com.example.ai.BrowserAgentStepLog
 import com.example.ui.theme.BlastEmerald
 import com.example.ui.theme.BlastEmeraldBright
 import com.example.ui.theme.ErrorRed
@@ -123,16 +130,20 @@ fun aiColorFromHex(hex: String, fallback: Color = BlastEmeraldBright): Color {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiStudioSheet(
-    selectedProvider: AiProvider,
+    selectedMode: AiStudioMode,
     fullPermissionEnabled: Boolean,
     chatMessages: List<AiChatMessage>,
     customButtons: List<AiCustomButton>,
     automationRules: List<AiAutomationRule>,
     uiState: AiRequestUiState,
-    onSelectProvider: (AiProvider) -> Unit,
+    agentState: BrowserAgentRunState,
+    onSelectMode: (AiStudioMode) -> Unit,
     onToggleFullPermission: (Boolean) -> Unit,
     onSendPrompt: (String) -> Unit,
     onClearChat: () -> Unit,
+    onStartBrowserAgent: (String) -> Unit,
+    onStopBrowserAgent: () -> Unit,
+    onClearAgentLogs: () -> Unit,
     onRunCustomButton: (AiCustomButton) -> Unit,
     onDeleteCustomButton: (String) -> Unit,
     onToggleAutomationRule: (String) -> Unit,
@@ -143,13 +154,21 @@ fun AiStudioSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     var promptText by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
+    var agentGoalText by remember { mutableStateOf("") }
+    val chatListState = rememberLazyListState()
+    val agentListState = rememberLazyListState()
 
-    val isBusy = uiState is AiRequestUiState.Loading || uiState is AiRequestUiState.Streaming
+    val isAssistantBusy = uiState is AiRequestUiState.Loading || uiState is AiRequestUiState.Streaming
 
     LaunchedEffect(chatMessages.size, uiState) {
-        if (chatMessages.isNotEmpty()) {
-            listState.animateScrollToItem(chatMessages.lastIndex)
+        if (chatMessages.isNotEmpty() && selectedMode == AiStudioMode.ASSISTANT) {
+            chatListState.animateScrollToItem(chatMessages.lastIndex)
+        }
+    }
+
+    LaunchedEffect(agentState.steps.size) {
+        if (agentState.steps.isNotEmpty() && selectedMode == AiStudioMode.BROWSER_AGENT) {
+            agentListState.animateScrollToItem(agentState.steps.lastIndex)
         }
     }
 
@@ -198,20 +217,22 @@ fun AiStudioSheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "In-App Sandbox Only • Gemini & Claude",
+                        text = "In-App Sandbox Only • Gemini + Browser Agent",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(
-                    onClick = onClearChat,
+                    onClick = {
+                        if (selectedMode == AiStudioMode.BROWSER_AGENT) onClearAgentLogs() else onClearChat()
+                    },
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("ai_clear_chat_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteSweep,
-                        contentDescription = "Clear AI chat"
+                        contentDescription = if (selectedMode == AiStudioMode.BROWSER_AGENT) "Clear agent logs" else "Clear AI chat"
                     )
                 }
                 IconButton(
@@ -227,7 +248,7 @@ fun AiStudioSheet(
                 }
             }
 
-            // Provider Switcher + Full Permission Toggle
+            // Mode Switcher + Full Permission Toggle
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -238,10 +259,13 @@ fun AiStudioSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AiProvider.entries.forEach { provider ->
-                        val active = provider == selectedProvider
+                    AiStudioMode.entries.forEach { mode ->
+                        val active = mode == selectedMode
                         Surface(
-                            onClick = { onSelectProvider(provider) },
+                            onClick = {
+                                onSelectMode(mode)
+                                selectedTabIndex = 0
+                            },
                             shape = RoundedCornerShape(12.dp),
                             color = if (active) {
                                 MaterialTheme.colorScheme.primaryContainer
@@ -255,25 +279,36 @@ fun AiStudioSheet(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
-                                .testTag("ai_provider_${provider.name}")
+                                .testTag("ai_mode_${mode.name}")
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                             ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = mode.displayName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (active) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (mode == AiStudioMode.BROWSER_AGENT && agentState.isRunning) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .background(BlastEmeraldBright, CircleShape)
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = provider.displayName,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (active) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = provider.subtitle,
+                                    text = mode.subtitle,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -323,9 +358,9 @@ fun AiStudioSheet(
                             )
                             Text(
                                 text = if (fullPermissionEnabled) {
-                                    "AI can add buttons, start automations & edit PopUp settings (inside PopUp only)"
+                                    "AI & Browser Agent can edit PopUp, add buttons & control WebView tabs (inside PopUp only)"
                                 } else {
-                                    "Turn ON to let AI edit PopUp controls or run automations"
+                                    "Turn ON to let AI edit PopUp or run Browser Agent tasks"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -346,8 +381,10 @@ fun AiStudioSheet(
                 Tab(
                     selected = selectedTabIndex == 0,
                     onClick = { selectedTabIndex = 0 },
-                    text = { Text("Chat") },
-                    modifier = Modifier.testTag("ai_tab_chat")
+                    text = {
+                        Text(if (selectedMode == AiStudioMode.BROWSER_AGENT) "Browser Agent" else "Chat")
+                    },
+                    modifier = Modifier.testTag("ai_tab_primary")
                 )
                 Tab(
                     selected = selectedTabIndex == 1,
@@ -365,129 +402,147 @@ fun AiStudioSheet(
 
             when (selectedTabIndex) {
                 0 -> {
-                    Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        if (chatMessages.isEmpty()) {
-                            AiEmptyChatState(
-                                onPickSuggestion = { suggestion ->
-                                    promptText = suggestion
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                            )
-                        } else {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                items(chatMessages, key = { it.id }) { msg ->
-                                    AiMessageBubble(message = msg)
-                                }
-                                if (isBusy) {
-                                    item(key = "streaming_indicator") {
-                                        val statusLabel = when (uiState) {
-                                            is AiRequestUiState.Streaming -> uiState.statusText
-                                            else -> "Thinking..."
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant,
-                                            modifier = Modifier.padding(vertical = 4.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically
+                    if (selectedMode == AiStudioMode.BROWSER_AGENT) {
+                        BrowserAgentConsole(
+                            agentState = agentState,
+                            goalText = agentGoalText,
+                            onGoalTextChange = { agentGoalText = it },
+                            onStartAgent = { goal ->
+                                agentGoalText = ""
+                                onStartBrowserAgent(goal)
+                            },
+                            onStopAgent = onStopBrowserAgent,
+                            onWatchLive = onDismiss,
+                            listState = agentListState,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        )
+                    } else {
+                        Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            if (chatMessages.isEmpty()) {
+                                AiEmptyChatState(
+                                    onPickSuggestion = { suggestion ->
+                                        promptText = suggestion
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                )
+                            } else {
+                                LazyColumn(
+                                    state = chatListState,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                                    contentPadding = PaddingValues(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    items(chatMessages, key = { it.id }) { msg ->
+                                        AiMessageBubble(message = msg)
+                                    }
+                                    if (isAssistantBusy) {
+                                        item(key = "streaming_indicator") {
+                                            val statusLabel = when (uiState) {
+                                                is AiRequestUiState.Streaming -> uiState.statusText
+                                                else -> "Thinking..."
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                modifier = Modifier.padding(vertical = 4.dp)
                                             ) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(16.dp),
-                                                    strokeWidth = 2.dp
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = statusLabel,
-                                                    style = MaterialTheme.typography.bodySmall
-                                                )
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(16.dp),
+                                                        strokeWidth = 2.dp
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text(
+                                                        text = statusLabel,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        HorizontalDivider()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = promptText,
-                                onValueChange = { promptText = it },
-                                placeholder = {
-                                    Text(
-                                        text = "Tell AI to add a button, start automation, edit PopUp...",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                maxLines = 3,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                keyboardActions = KeyboardActions(
-                                    onSend = {
-                                        if (promptText.isNotBlank() && !isBusy) {
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = promptText,
+                                    onValueChange = { promptText = it },
+                                    placeholder = {
+                                        Text(
+                                            text = "Tell AI to add a button, start automation, edit PopUp...",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    maxLines = 3,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                    keyboardActions = KeyboardActions(
+                                        onSend = {
+                                            if (promptText.isNotBlank() && !isAssistantBusy) {
+                                                val toSend = promptText
+                                                promptText = ""
+                                                onSendPrompt(toSend)
+                                            }
+                                        }
+                                    ),
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("ai_prompt_input")
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    onClick = {
+                                        if (promptText.isNotBlank() && !isAssistantBusy) {
                                             val toSend = promptText
                                             promptText = ""
                                             onSendPrompt(toSend)
                                         }
-                                    }
-                                ),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("ai_prompt_input")
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                onClick = {
-                                    if (promptText.isNotBlank() && !isBusy) {
-                                        val toSend = promptText
-                                        promptText = ""
-                                        onSendPrompt(toSend)
-                                    }
-                                },
-                                enabled = promptText.isNotBlank() && !isBusy,
-                                shape = CircleShape,
-                                color = if (promptText.isNotBlank() && !isBusy) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(48.dp)
-                                    .testTag("ai_send_button")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (isBusy) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(20.dp),
-                                            strokeWidth = 2.dp
-                                        )
+                                    },
+                                    enabled = promptText.isNotBlank() && !isAssistantBusy,
+                                    shape = CircleShape,
+                                    color = if (promptText.isNotBlank() && !isAssistantBusy) {
+                                        MaterialTheme.colorScheme.primary
                                     } else {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                                            contentDescription = "Send prompt to AI",
-                                            tint = if (promptText.isNotBlank()) {
-                                                MaterialTheme.colorScheme.onPrimary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            }
-                                        )
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(48.dp)
+                                        .testTag("ai_send_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (isAssistantBusy) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                                contentDescription = "Send prompt to AI",
+                                                tint = if (promptText.isNotBlank()) {
+                                                    MaterialTheme.colorScheme.onPrimary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -674,6 +729,309 @@ fun AiStudioSheet(
 }
 
 @Composable
+private fun BrowserAgentConsole(
+    agentState: BrowserAgentRunState,
+    goalText: String,
+    onGoalTextChange: (String) -> Unit,
+    onStartAgent: (String) -> Unit,
+    onStopAgent: () -> Unit,
+    onWatchLive: () -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    modifier: Modifier = Modifier
+) {
+    val suggestions = listOf(
+        "Google Search" to "Open google.com, search for 'PopUp privacy browser benchmark', and summarize the top result.",
+        "Wikipedia Lookup" to "Go to en.wikipedia.org, search 'Artificial intelligence', and summarize the first paragraph.",
+        "Shield + Check IP" to "Enable Privacy Shield and Free IP, open whoer.net, and report my visible IP and user-agent.",
+        "iPhone Profile Test" to "Switch phone profile to iPhone 16 Pro, open httpbin.org/headers, and tell me the User-Agent header."
+    )
+
+    Column(modifier = modifier) {
+        if (agentState.isRunning || agentState.currentStatus.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (agentState.isRunning) {
+                    BlastEmerald.copy(alpha = 0.14f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (agentState.isRunning) BlastEmeraldBright.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (agentState.isRunning) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = if (agentState.isRunning) {
+                                "Agent Running • Step ${agentState.currentStep}/${agentState.maxSteps}"
+                            } else {
+                                "Browser Agent Status"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (agentState.currentStatus.isNotBlank()) {
+                        Text(
+                            text = agentState.currentStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (agentState.isRunning) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = onWatchLive,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("agent_watch_live_button")
+                            ) {
+                                Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Watch Live")
+                            }
+                            Button(
+                                onClick = onStopAgent,
+                                colors = ButtonDefaults.buttonColors(containerColor = ErrorRed),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("agent_stop_button")
+                            ) {
+                                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Stop")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (agentState.steps.isEmpty() && !agentState.isRunning) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Public,
+                    contentDescription = null,
+                    tint = BlastEmeraldBright,
+                    modifier = Modifier.size(38.dp)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Autonomous Browser Agent",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Observes live DOM elements [0], [1], [2]... inside PopUp WebView, clicks links, types into forms, scrolls pages, and operates PopUp controls autonomously.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    suggestions.forEach { (title, prompt) ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onGoalTextChange(prompt) }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(agentState.steps, key = { "${it.stepNumber}_${it.actionSummary}" }) { step ->
+                    BrowserAgentStepCard(step = step)
+                }
+            }
+        }
+
+        HorizontalDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = goalText,
+                onValueChange = onGoalTextChange,
+                placeholder = {
+                    val hint = agentState.awaitingUserQuestion?.let { "Reply to agent: $it" }
+                        ?: "Give Browser Agent a multi-step goal..."
+                    Text(
+                        text = hint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                maxLines = 3,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(
+                    onSend = {
+                        if (goalText.isNotBlank() && !agentState.isRunning) {
+                            onStartAgent(goalText)
+                        }
+                    }
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("agent_goal_input")
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                onClick = {
+                    if (agentState.isRunning) {
+                        onStopAgent()
+                    } else if (goalText.isNotBlank()) {
+                        onStartAgent(goalText)
+                    }
+                },
+                enabled = agentState.isRunning || goalText.isNotBlank(),
+                shape = CircleShape,
+                color = when {
+                    agentState.isRunning -> ErrorRed
+                    goalText.isNotBlank() -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(48.dp)
+                    .testTag("agent_run_or_stop_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (agentState.isRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = if (agentState.isRunning) "Stop Browser Agent" else "Run Browser Agent",
+                        tint = if (agentState.isRunning || goalText.isNotBlank()) {
+                            Color.White
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowserAgentStepCard(step: BrowserAgentStepLog) {
+    val borderColor = when {
+        step.isError -> ErrorRed.copy(alpha = 0.6f)
+        step.isDone -> BlastEmeraldBright.copy(alpha = 0.7f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+    }
+    val containerColor = when {
+        step.isError -> ErrorRed.copy(alpha = 0.1f)
+        step.isDone -> BlastEmerald.copy(alpha = 0.12f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Step ${step.stepNumber} • ${step.actionSummary}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        step.isError -> ErrorRed
+                        step.isDone -> BlastEmeraldBright
+                        else -> MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                if (step.isDone) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = BlastEmeraldBright,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            if (step.thought.isNotBlank()) {
+                Text(
+                    text = "Thought: ${step.thought}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (step.resultSummary.isNotBlank()) {
+                Text(
+                    text = step.resultSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AiEmptyChatState(
     onPickSuggestion: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -703,7 +1061,7 @@ private fun AiEmptyChatState(
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Ask Gemini or Claude in Bengali, Banglish, or English to add custom buttons, start automations, or control anything inside PopUp.",
+            text = "Ask AI in Bengali, Banglish, or English to add custom buttons, start automations, or switch to Browser Agent for autonomous web control.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -770,7 +1128,7 @@ private fun AiMessageBubble(message: AiChatMessage) {
             ) {
                 if (!message.isUser) {
                     Text(
-                        text = message.provider.displayName,
+                        text = message.mode.displayName,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (message.isError) ErrorRed else MaterialTheme.colorScheme.primary

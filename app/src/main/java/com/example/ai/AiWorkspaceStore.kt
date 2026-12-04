@@ -8,13 +8,13 @@ class AiWorkspaceStore(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun loadProvider(): AiProvider {
-        val raw = prefs.getString(KEY_PROVIDER, AiProvider.GEMINI_AI_STUDIO.name).orEmpty()
-        return AiProvider.entries.firstOrNull { it.name == raw } ?: AiProvider.GEMINI_AI_STUDIO
+    fun loadMode(): AiStudioMode {
+        val raw = prefs.getString(KEY_MODE, AiStudioMode.ASSISTANT.name).orEmpty()
+        return AiStudioMode.entries.firstOrNull { it.name == raw } ?: AiStudioMode.ASSISTANT
     }
 
-    fun saveProvider(provider: AiProvider) {
-        prefs.edit().putString(KEY_PROVIDER, provider.name).apply()
+    fun saveMode(mode: AiStudioMode) {
+        prefs.edit().putString(KEY_MODE, mode.name).apply()
     }
 
     fun loadFullPermissionEnabled(): Boolean {
@@ -125,9 +125,9 @@ class AiWorkspaceStore(context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val providerName = obj.optString("provider", AiProvider.GEMINI_AI_STUDIO.name)
-                    val provider = AiProvider.entries.firstOrNull { it.name == providerName }
-                        ?: AiProvider.GEMINI_AI_STUDIO
+                    val modeName = obj.optString("mode", AiStudioMode.ASSISTANT.name)
+                    val mode = AiStudioMode.entries.firstOrNull { it.name == modeName }
+                        ?: AiStudioMode.ASSISTANT
                     val logsArr = obj.optJSONArray("executedLogs") ?: JSONArray()
                     val logs = (0 until logsArr.length()).mapNotNull { idx ->
                         logsArr.optString(idx).takeIf { it.isNotBlank() }
@@ -136,7 +136,7 @@ class AiWorkspaceStore(context: Context) {
                         AiChatMessage(
                             id = obj.optString("id").ifBlank { "msg_$i" },
                             isUser = obj.optBoolean("isUser", false),
-                            provider = provider,
+                            mode = mode,
                             text = obj.optString("text"),
                             executedLogs = logs,
                             blockedByPermission = obj.optBoolean("blockedByPermission", false),
@@ -157,7 +157,7 @@ class AiWorkspaceStore(context: Context) {
                 JSONObject().apply {
                     put("id", msg.id)
                     put("isUser", msg.isUser)
-                    put("provider", msg.provider.name)
+                    put("mode", msg.mode.name)
                     put("text", msg.text)
                     put("executedLogs", JSONArray(msg.executedLogs))
                     put("blockedByPermission", msg.blockedByPermission)
@@ -208,7 +208,7 @@ class AiWorkspaceStore(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "popup_ai_studio_workspace"
-        private const val KEY_PROVIDER = "selected_provider"
+        private const val KEY_MODE = "selected_studio_mode"
         private const val KEY_FULL_PERMISSION = "full_permission_enabled"
         private const val KEY_CUSTOM_BUTTONS = "custom_buttons_json"
         private const val KEY_AUTOMATION_RULES = "automation_rules_json"
