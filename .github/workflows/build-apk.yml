@@ -37,10 +37,13 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Ensure debug keystore exists
+      - name: Ensure keystores exist
         run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
+            keytool -genkeypair -noprompt -v \
               -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -50,13 +53,28 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -genkeypair -noprompt -v \
+            -keystore /tmp/popup-release-upload.jks \
+            -storepass popupreleasepass \
+            -alias upload \
+            -keypass popupreleasepass \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=PopUp Release,O=PopUp,C=US"
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build Debug & Release APKs
+        env:
+          KEYSTORE_PATH: /tmp/popup-release-upload.jks
+          STORE_PASSWORD: popupreleasepass
+          KEY_PASSWORD: popupreleasepass
+        run: gradle assembleDebug assembleRelease --no-daemon
 
-      - name: Upload APK Artifact
+      - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Blast-Browser-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
